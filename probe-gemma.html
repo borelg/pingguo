@@ -34,6 +34,7 @@
   <button id="recZh" disabled>🎤 中文 → EN</button>
   <button id="recEn" disabled>🎤 EN → 中文</button>
 </div>
+<label style="display:block;margin-top:10px;font-size:15px;color:#ccc"><input id="native" type="checkbox" checked style="width:auto;margin-right:8px">Riconoscimento vocale del telefono (più veloce)</label>
 <label><button id="photoBtn" disabled>📷 Foto cinese → EN</button>
   <input id="photo" type="file" accept="image/*" capture="environment" style="display:none"></label>
 <textarea id="txt" placeholder="Oppure scrivi in inglese…"></textarea>
@@ -115,20 +116,18 @@ $('load').onclick = async () => {
   try {
     const opts = b => ({ model: f, visionBackend: Backend.GPU, audioBackend: b,
                          mainExecutorSettings: { maxNumTokens: 4096, maxNumImages: 1 } });
-    try { engine = await Engine.create(opts(Backend.GPU)); log('Audio encoder: GPU'); }
-    catch (e) { log('Audio su GPU non disponibile, uso CPU:', e.message); engine = await Engine.create(opts(Backend.CPU)); log('Audio encoder: CPU'); }
+    engine = await Engine.create(opts(Backend.CPU)); log('Audio encoder: CPU');
     log('Modello caricato in', ((performance.now() - t0) / 1000).toFixed(1), 's');
     status('Riscaldamento (prima esecuzione)…');
     const w0 = performance.now();
     await run([{ type: 'text', text: 'Translate into Chinese: hello' }], 'warm-up testo', true);
-    await run([{ type: 'text', text: 'Translate this English speech into Chinese.' }, { type: 'audio', data: silenceWav(1) }], 'warm-up audio', true);
     log('Riscaldamento in', ((performance.now() - w0) / 1000).toFixed(1), 's');
     status('Pronto ✓ (offline)'); ['recZh', 'recEn', 'photoBtn', 'sendTxt'].forEach(id => $(id).disabled = false);
   } catch (e) { status('Errore caricamento: ' + e.message); log('❌', e.stack || e); $('load').disabled = false; }
 };
 
 // ---------- una traduzione = una conversazione nuova ----------
-async function run(content, label, quiet = false) {
+async function run(content, label, quiet = false, prefix = '') {
   if (!engine || busy) return; busy = true;
   if (!quiet) { $('out').textContent = '…'; $('speak').style.display = 'none'; }
   const t0 = performance.now(); let first = 0, text = '';
@@ -142,7 +141,7 @@ async function run(content, label, quiet = false) {
     for await (const chunk of conv.sendMessageStreaming({ role: 'user', content })) {
       for (const item of chunk.content ?? []) if (item.type === 'text') {
         if (!first) { first = performance.now(); log(label, '· primo testo dopo', Math.round(first - t0), 'ms'); }
-        text += item.text; if (!quiet) $('out').textContent = text;
+        text += item.text; if (!quiet) $('out').textContent = prefix + text;
       }
     }
     log(label, '· totale', Math.round(performance.now() - t0), 'ms');
@@ -164,22 +163,59 @@ const P_PHOTO = 'This photo contains Chinese text (for example a menu, a sign or
   'For a menu, write one line per dish: Chinese name — English name — main ingredients. For a sign, give the translation and what it means in practice. Be concise.';
 
 // ---------- audio ----------
-let mr = null, chunks = [], stream = null, mode = null;
+let mr = null, chunks = [], stream = null, rec = null;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const P_ZH_TEXT = t => 'Translate this Mandarin Chinese text into natural English. Reply with only the English translation.\n\nText: ' + t;
+const btnOf = w => $(w === 'zh' ? 'recZh' : 'recEn');
+const resetBtn = w => { const b = btnOf(w); b.classList.remove('rec'); b.textContent = w === 'zh' ? '🎤 中文 → EN' : '🎤 EN → 中文'; };
+
+function startNative(which, local) {
+  rec = new SR(); let finalText = '', interim = '', retry = false; const t0 = performance.now();
+  rec.lang = which === 'zh' ? 'zh-CN' : 'en-US';
+  rec.interimResults = true; rec.continuous = true;
+  if (local && 'processLocally' in rec) rec.processLocally = true;
+  rec.onresult = e => {
+    interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i]; if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
+    }
+    $('out').textContent = finalText + interim;
+  };
+  rec.onerror = e => {
+    log('ASR errore:', e.error, local ? '(locale)' : '(standard)');
+    if (local && ['language-not-supported', 'service-not-allowed'].includes(e.error)) retry = true;
+  };
+  rec.onend = async () => {
+    rec = null;
+    if (retry) { log('riprovo senza processLocally'); startNative(which, false); return; }
+    resetBtn(which);
+    const t = (finalText || interim).trim();
+    log('ASR', rec?.lang || which, ((performance.now() - t0) / 1000).toFixed(1) + ' s:', t);
+    if (!t) { $('out').textContent = '(niente riconosciuto)'; return; }
+    if (which === 'zh') await run([{ type: 'text', text: P_ZH_TEXT(t) }], 'testo 中文→EN', false, '中文: ' + t + '\nEN: ');
+    else await run([{ type: 'text', text: P_EN_TEXT(t) }], 'testo EN→中文', false, 'EN: ' + t + '\n');
+  };
+  rec.start(); log('ASR avviato', rec.lang, local ? 'locale' : 'standard');
+  const b = btnOf(which); b.classList.add('rec'); b.textContent = '⏹ Ferma e traduci';
+  $('out').textContent = '🎙 …'; $('speak').style.display = 'none';
+}
+
 async function toggleRec(which) {
-  const btn = $(which === 'zh' ? 'recZh' : 'recEn');
+  if (rec) { rec.stop(); return; }
   if (mr && mr.state === 'recording') { mr.stop(); return; }
   if (busy) return;
+  if ($('native').checked && SR) { startNative(which, true); return; }
+  // ripiego: audio direttamente a Gemma (lento)
+  const btn = btnOf(which);
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch (e) { log('❌ microfono:', e.message); return; }
-  mode = which; chunks = []; mr = new MediaRecorder(stream);
+  chunks = []; mr = new MediaRecorder(stream);
   mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   mr.onstop = async () => {
-    stream.getTracks().forEach(t => t.stop());
-    btn.classList.remove('rec'); btn.textContent = which === 'zh' ? '🎤 中文 → EN' : '🎤 EN → 中文';
+    stream.getTracks().forEach(t => t.stop()); resetBtn(which); mr = null;
     try {
-      const wav = await toWav16k(new Blob(chunks, { type: mr.mimeType }));
-      const prompt = which === 'zh' ? P_ZH_AUDIO : P_EN_AUDIO;
-      await run([{ type: 'text', text: prompt }, { type: 'audio', data: wav }], which === 'zh' ? 'audio 中文→EN' : 'audio EN→中文');
+      const wav = await toWav16k(new Blob(chunks));
+      await run([{ type: 'text', text: which === 'zh' ? P_ZH_AUDIO : P_EN_AUDIO }, { type: 'audio', data: wav }], which === 'zh' ? 'audio 中文→EN' : 'audio EN→中文');
     } catch (e) { log('❌ audio:', e.message); }
   };
   mr.start(); btn.classList.add('rec'); btn.textContent = '⏹ Ferma e traduci';
