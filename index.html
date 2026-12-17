@@ -57,7 +57,7 @@
 
   footer{padding:12px 14px calc(12px + env(safe-area-inset-bottom));background:var(--ink)}
   .seals{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  .seal{position:relative;border:none;border-radius:26px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#fff;transition:transform .12s}
+  .seal{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;position:relative;border:none;border-radius:26px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#fff;transition:transform .12s}
   .seal:active{transform:scale(.97)}
   .seal .big{font-size:34px;font-weight:700;line-height:1}
   .seal .lbl{font-size:13px;opacity:.85}
@@ -117,8 +117,8 @@
 
 <footer>
   <div class="seals">
-    <button id="micEn" class="seal"><span class="big">EN</span><span class="lbl">Parlo io</span></button>
-    <button id="micZh" class="seal"><span class="big">中</span><span class="lbl">他/她说</span></button>
+    <button id="micEn" class="seal"><span class="big">EN</span><span class="lbl">Tieni premuto</span></button>
+    <button id="micZh" class="seal"><span class="big">中</span><span class="lbl">按住说话</span></button>
   </div>
   <div class="tools">
     <button id="photoBtn">📷 Foto</button>
@@ -126,6 +126,7 @@
   </div>
   <div id="textRow"><textarea id="txt" rows="1" placeholder="English o 中文"></textarea><button id="sendTxt">Traduci</button></div>
   <input id="photo" type="file" accept="image/*" hidden>
+  <label id="hapticLbl" aria-hidden="true" style="position:fixed;left:-100px;top:0;opacity:0;pointer-events:none"><input type="checkbox" switch tabindex="-1"></label>
 </footer>
 
 <div id="show">
@@ -156,7 +157,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v0.5';
+const VERSION = 'v0.6';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -215,7 +216,7 @@ const fmtDate = t => new Date(t).toLocaleString('it-IT', { weekday: 'short', day
 const fmtTime = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 function emptyState() {
   $('chat').innerHTML = S.key
-    ? '<div class="empty"><div class="mark">译</div><p>Tocca <b>EN</b> quando parli tu e <b>中</b> quando parla l\'altra persona. Tocca di nuovo per tradurre.</p></div>'
+    ? '<div class="empty"><div class="mark">译</div><p>Tieni premuto <b>EN</b> mentre parli tu e <b>中</b> mentre parla l\'altra persona. Rilascia per tradurre.</p></div>'
     : '<div class="empty"><div class="mark">译</div><p>Per iniziare apri le impostazioni ⚙︎ e inserisci la chiave OpenRouter.</p></div>';
 }
 function newChat() {
@@ -401,26 +402,53 @@ function startMeter(btn) {   // l'anello dorato del pulsante segue la voce
     return () => { on = false; btn.style.setProperty('--lvl', 0); ctx.close(); };
   } catch { return () => {}; }
 }
-async function toggleMic(lang) {
+// tieni premuto per parlare, rilascia per tradurre (con un limite di sicurezza)
+const MAX_REC_MS = 60000;
+const LABELS = { en: ['Tieni premuto', 'Rilascia per tradurre'], zh: ['按住说话', '松开翻译'] };
+let wantRec = false, recTimer = null;
+function haptic() {
+  if (navigator.vibrate) { navigator.vibrate(15); return; }
+  try { $('hapticLbl').click(); } catch {}   // iPhone: il "switch" nascosto produce un breve tocco aptico
+}
+function resetBtn(lang) {
   const btn = $(lang === 'en' ? 'micEn' : 'micZh'), other = $(lang === 'en' ? 'micZh' : 'micEn');
-  const lbl = btn.querySelector('.lbl'), label = lang === 'en' ? 'Parlo io' : '他/她说';
-  if (mr && mr.state === 'recording') { if (recLang === lang) mr.stop(); return; }
-  try { await getStream(); } catch { errorMsg(pending('them'), 'Microfono non disponibile: consenti l\'accesso al microfono e riprova.'); return; }
+  btn.classList.remove('rec'); btn.querySelector('.lbl').textContent = LABELS[lang][0]; other.disabled = false;
+}
+async function startRec(lang) {
+  if (wantRec || (mr && mr.state === 'recording')) return;
+  wantRec = true; recLang = lang; haptic();
+  const btn = $(lang === 'en' ? 'micEn' : 'micZh'), other = $(lang === 'en' ? 'micZh' : 'micEn');
+  btn.classList.add('rec'); btn.querySelector('.lbl').textContent = LABELS[lang][1]; other.disabled = true;
+  try { await getStream(); }
+  catch { wantRec = false; resetBtn(lang); errorMsg(pending('them'), 'Microfono non disponibile: consenti l\'accesso al microfono e riprova.'); return; }
+  if (!wantRec) { resetBtn(lang); return; }          // rilasciato prima che il microfono fosse pronto
   keepAwake();
-  chunks = []; recLang = lang; mr = new MediaRecorder(stream); meter = startMeter(btn);
+  chunks = []; mr = new MediaRecorder(stream); meter = startMeter(btn);
   mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   mr.onstop = async () => {
-    meter(); btn.classList.remove('rec'); lbl.textContent = label; other.disabled = false;
+    clearTimeout(recTimer); meter(); resetBtn(lang);
     const blob = new Blob(chunks, { type: mr.mimeType || 'audio/mp4' });
     if (blob.size < 2000) return;
     try { const wav = await toWav16k(blob); if (wav) await translate(lang, { type: 'input_audio', input_audio: { data: toB64(wav), format: 'wav' } }); }
     catch (e) { errorMsg(pending(lang === 'en' ? 'me' : 'them'), 'Audio non leggibile: ' + e.message); }
   };
-  mr.start(); btn.classList.add('rec'); lbl.textContent = lang === 'en' ? 'Tocca per tradurre' : '再按一下翻译'; other.disabled = true;
-  if (navigator.vibrate) navigator.vibrate(25);
+  mr.start();
+  recTimer = setTimeout(stopRec, MAX_REC_MS);
 }
-$('micEn').onclick = () => toggleMic('en');
-$('micZh').onclick = () => toggleMic('zh');
+function stopRec() {
+  if (!wantRec) return;
+  wantRec = false; haptic();
+  if (mr && mr.state === 'recording') mr.stop(); else resetBtn(recLang);
+}
+function bindPushToTalk(btn, lang) {
+  btn.addEventListener('pointerdown', e => { e.preventDefault(); try { btn.setPointerCapture(e.pointerId); } catch {} startRec(lang); });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => btn.addEventListener(ev, stopRec));
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+  btn.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startRec(lang); } });
+  btn.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') stopRec(); });
+}
+bindPushToTalk($('micEn'), 'en');
+bindPushToTalk($('micZh'), 'zh');
 
 async function toWav16k(blob) {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
