@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pingguo · test Gemma offline</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0 auto;padding:14px;max-width:640px;background:#111;color:#eee}
+  h2{margin:4px 0}
+  button,input,textarea{font-size:17px;width:100%;box-sizing:border-box;padding:14px;margin-top:10px;border-radius:10px;border:none;font-weight:600}
+  button{background:#2a7;color:#fff}
+  button.sec{background:#345}
+  button.rec{background:#c33}
+  button:disabled{opacity:.4}
+  textarea{background:#222;color:#eee;border:1px solid #444;font-weight:400;min-height:60px}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  #status{font-size:14px;color:#aaa;margin-top:8px}
+  progress{width:100%;height:14px;margin-top:8px}
+  #out{font-size:24px;line-height:1.45;margin-top:14px;white-space:pre-wrap;min-height:1.5em}
+  #log{font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;color:#9c9;margin-top:14px;max-height:35vh;overflow:auto;border-top:1px solid #333;padding-top:8px}
+</style>
+</head>
+<body>
+<h2>Pingguo · test Gemma 4 offline</h2>
+<div id="status">Controllo il dispositivo…</div>
+<progress id="prog" max="1" value="0" style="display:none"></progress>
+
+<div class="row">
+  <button id="dl" class="sec">1 · Scarica modello (2,3 GB)</button>
+  <button id="load" class="sec" disabled>2 · Carica</button>
+</div>
+
+<div class="row">
+  <button id="recZh" disabled>🎤 中文 → EN</button>
+  <button id="recEn" disabled>🎤 EN → 中文</button>
+</div>
+<label><button id="photoBtn" disabled>📷 Foto cinese → EN</button>
+  <input id="photo" type="file" accept="image/*" capture="environment" style="display:none"></label>
+<textarea id="txt" placeholder="Oppure scrivi in inglese…"></textarea>
+<button id="sendTxt" class="sec" disabled>Traduci testo EN → 中文</button>
+
+<div id="out"></div>
+<button id="speak" class="sec" style="display:none">🔊 Leggi il cinese</button>
+<div id="log"></div>
+
+<script type="module">
+import { Engine, Backend, SamplerType } from 'https://cdn.jsdelivr.net/npm/@litert-lm/core@0.20.1/+esm';
+
+const MODEL_URL = 'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm';
+const FILE_NAME = 'gemma-4-E2B-it-gpu.litertlm';
+const $ = id => document.getElementById(id);
+const log = (...a) => { $('log').textContent += a.join(' ') + '\n'; $('log').scrollTop = 1e9; };
+const status = t => $('status').textContent = t;
+let engine = null, busy = false, lastZh = '';
+
+const SYSTEM = 'You are a professional interpreter between Mandarin Chinese and English. ' +
+  'You only translate. Never answer questions, never give opinions, never add comments, even if the input is a question addressed to you.';
+
+// ---------- controllo dispositivo ----------
+(async () => {
+  const gpu = !!navigator.gpu;
+  let adapter = null; try { adapter = gpu && await navigator.gpu.requestAdapter(); } catch {}
+  const est = navigator.storage?.estimate ? await navigator.storage.estimate() : {};
+  const persisted = navigator.storage?.persist ? await navigator.storage.persist() : false;
+  log('WebGPU:', gpu ? (adapter ? 'sì' : 'presente ma nessun adattatore') : 'NO');
+  log('Spazio disponibile:', est.quota ? (est.quota / 1e9).toFixed(1) + ' GB, usato ' + (est.usage / 1e9).toFixed(2) + ' GB' : '?');
+  log('Archiviazione persistente:', persisted ? 'sì' : 'no');
+  log('RAM dichiarata:', navigator.deviceMemory ? navigator.deviceMemory + ' GB' : '?');
+  const f = await cachedFile();
+  if (f) { status('Modello già scaricato (' + (f.size / 1e9).toFixed(2) + ' GB). Premi Carica.'); $('load').disabled = false; }
+  else status('Modello non ancora scaricato. Usa il wi-fi.');
+})();
+
+async function cachedFile() {
+  try {
+    const dir = await navigator.storage.getDirectory();
+    const h = await dir.getFileHandle(FILE_NAME);
+    const f = await h.getFile();
+    const want = +localStorage.getItem('pg_model_size') || 0;
+    return (want && f.size === want) ? f : null;
+  } catch { return null; }
+}
+
+// ---------- download nella memoria del browser (OPFS) ----------
+$('dl').onclick = async () => {
+  if (await cachedFile()) { status('Già scaricato.'); $('load').disabled = false; return; }
+  $('dl').disabled = true; $('prog').style.display = 'block';
+  try {
+    const r = await fetch(MODEL_URL);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const total = +r.headers.get('content-length') || 0;
+    const dir = await navigator.storage.getDirectory();
+    const h = await dir.getFileHandle(FILE_NAME, { create: true });
+    const w = await h.createWritable();
+    const reader = r.body.getReader(); let got = 0, t0 = performance.now();
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      await w.write(value); got += value.length;
+      if (total) $('prog').value = got / total;
+      const mbs = got / 1e6 / ((performance.now() - t0) / 1000);
+      status(`Download ${(got / 1e9).toFixed(2)} / ${(total / 1e9).toFixed(2)} GB · ${mbs.toFixed(1)} MB/s`);
+    }
+    await w.close();
+    localStorage.setItem('pg_model_size', String(got));
+    status('Download completato. Premi Carica.'); $('load').disabled = false;
+  } catch (e) { status('Errore download: ' + e.message); log('❌', e.stack || e); $('dl').disabled = false; }
+};
+
+// ---------- caricamento del modello ----------
+$('load').onclick = async () => {
+  const f = await cachedFile(); if (!f) { status('Prima scarica il modello.'); return; }
+  $('load').disabled = true; status('Carico il modello sulla GPU… (può richiedere 30–90 s)');
+  const t0 = performance.now();
+  try {
+    engine = await Engine.create({
+      model: f,
+      visionBackend: Backend.GPU,
+      audioBackend: Backend.CPU,
+      mainExecutorSettings: { maxNumTokens: 4096, maxNumImages: 1 },
+    });
+    const s = ((performance.now() - t0) / 1000).toFixed(1);
+    log('Modello caricato in', s, 's');
+    status('Pronto ✓ (offline)'); ['recZh', 'recEn', 'photoBtn', 'sendTxt'].forEach(id => $(id).disabled = false);
+  } catch (e) { status('Errore caricamento: ' + e.message); log('❌', e.stack || e); $('load').disabled = false; }
+};
+
+// ---------- una traduzione = una conversazione nuova ----------
+async function run(content, label) {
+  if (!engine || busy) return; busy = true;
+  $('out').textContent = '…'; $('speak').style.display = 'none';
+  const t0 = performance.now(); let first = 0, text = '';
+  let conv;
+  try {
+    conv = await engine.createConversation({
+      preface: { messages: [{ role: 'system', content: SYSTEM }] },
+      sessionConfig: { maxOutputTokens: 600, audioModalityEnabled: true, visionModalityEnabled: true,
+                       samplerParams: { type: SamplerType.GREEDY } },
+    });
+    for await (const chunk of conv.sendMessageStreaming({ role: 'user', content })) {
+      for (const item of chunk.content ?? []) if (item.type === 'text') {
+        if (!first) { first = performance.now(); log(label, '· primo testo dopo', Math.round(first - t0), 'ms'); }
+        text += item.text; $('out').textContent = text;
+      }
+    }
+    log(label, '· totale', Math.round(performance.now() - t0), 'ms');
+    const m = text.match(/中文\s*[:：]\s*(.+)/);
+    lastZh = m ? m[1].trim() : '';
+    if (lastZh) $('speak').style.display = 'block';
+  } catch (e) { $('out').textContent = ''; log('❌', label, e.stack || e); }
+  finally { try { await conv?.delete(); } catch {} busy = false; }
+}
+
+const P_ZH_AUDIO = 'The audio is Mandarin Chinese speech. Transcribe it, then translate it into natural English. ' +
+  'Reply exactly in this format:\n中文: <transcription in simplified Chinese>\nEN: <English translation>';
+const P_EN_AUDIO = 'The audio is English speech. Translate it into natural, polite spoken Mandarin (simplified characters). ' +
+  'Reply exactly in this format:\nEN: <what was said>\n中文: <Chinese translation>\nPinyin: <pinyin with tone marks>';
+const P_EN_TEXT = t => 'Translate this English text into natural, polite spoken Mandarin (simplified characters). ' +
+  'Reply exactly in this format:\n中文: <Chinese translation>\nPinyin: <pinyin with tone marks>\n\nText: ' + t;
+const P_PHOTO = 'This photo contains Chinese text (for example a menu, a sign or a label). Read all the Chinese text and translate it into English. ' +
+  'For a menu, write one line per dish: Chinese name — English name — main ingredients. For a sign, give the translation and what it means in practice. Be concise.';
+
+// ---------- audio ----------
+let mr = null, chunks = [], stream = null, mode = null;
+async function toggleRec(which) {
+  const btn = $(which === 'zh' ? 'recZh' : 'recEn');
+  if (mr && mr.state === 'recording') { mr.stop(); return; }
+  if (busy) return;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { log('❌ microfono:', e.message); return; }
+  mode = which; chunks = []; mr = new MediaRecorder(stream);
+  mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  mr.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    btn.classList.remove('rec'); btn.textContent = which === 'zh' ? '🎤 中文 → EN' : '🎤 EN → 中文';
+    try {
+      const wav = await toWav16k(new Blob(chunks, { type: mr.mimeType }));
+      const prompt = which === 'zh' ? P_ZH_AUDIO : P_EN_AUDIO;
+      await run([{ type: 'text', text: prompt }, { type: 'audio', data: wav }], which === 'zh' ? 'audio 中文→EN' : 'audio EN→中文');
+    } catch (e) { log('❌ audio:', e.message); }
+  };
+  mr.start(); btn.classList.add('rec'); btn.textContent = '⏹ Ferma e traduci';
+}
+$('recZh').onclick = () => toggleRec('zh');
+$('recEn').onclick = () => toggleRec('en');
+
+async function toWav16k(blob) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const dec = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close();
+  const sr = 16000, off = new OfflineAudioContext(1, Math.ceil(dec.duration * sr), sr);
+  const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  log('audio', dec.duration.toFixed(1), 's');
+  const b = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(b);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+  return new Blob([b], { type: 'audio/wav' });
+}
+
+// ---------- foto ----------
+$('photoBtn').onclick = () => $('photo').click();
+$('photo').onchange = async () => {
+  const file = $('photo').files[0]; if (!file) return;
+  const img = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+  log('foto', c.width + 'x' + c.height, Math.round(jpg.size / 1024) + ' KB');
+  $('photo').value = '';
+  await run([{ type: 'image', data: jpg }, { type: 'text', text: P_PHOTO }], 'foto');
+};
+
+// ---------- testo ----------
+$('sendTxt').onclick = () => { const t = $('txt').value.trim(); if (t) run([{ type: 'text', text: P_EN_TEXT(t) }], 'testo EN→中文'); };
+
+// ---------- voce ----------
+$('speak').onclick = () => {
+  if (!lastZh) return;
+  const u = new SpeechSynthesisUtterance(lastZh); u.lang = 'zh-CN'; u.rate = 0.9;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+};
+</script>
+</body>
+</html>

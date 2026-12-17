@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pingguo · test Qwen</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0 auto;padding:16px;max-width:640px;background:#111;color:#eee}
+  h2{margin:4px 0 0}
+  small{color:#888}
+  label{display:block;margin-top:12px;font-size:14px;color:#aaa}
+  input,select,button{font-size:16px;width:100%;box-sizing:border-box;padding:10px;margin-top:4px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
+  button{background:#2a7;border:none;font-weight:600;margin-top:12px;padding:14px}
+  button.rec{background:#c33}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  #out{font-size:30px;line-height:1.4;margin-top:16px;min-height:1.5em;white-space:pre-wrap}
+  #log{font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;color:#9c9;margin-top:16px;max-height:40vh;overflow:auto;border-top:1px solid #333;padding-top:8px}
+</style>
+</head>
+<body>
+<h2>Pingguo · test Qwen</h2>
+<small>La chiave resta solo su questo dispositivo (localStorage).</small>
+
+<label>API key (Model Studio)<input id="key" type="password" autocomplete="off" placeholder="sk-..."></label>
+<label>Base URL<input id="base" value="https://dashscope-intl.aliyuncs.com/compatible-mode/v1"></label>
+<label>Modello
+  <select id="model">
+    <option value="qwen3-livetranslate-flash">qwen3-livetranslate-flash (traduttore audio)</option>
+    <option value="qwen3-omni-flash">qwen3-omni-flash (multimodale con istruzioni)</option>
+  </select>
+</label>
+<div class="row">
+  <label>Origine<select id="src"><option value="">auto</option><option value="zh">cinese</option><option value="it">italiano</option><option value="en">inglese</option></select></label>
+  <label>Arrivo<select id="tgt"><option value="zh">cinese</option><option value="en">inglese</option><option value="it">italiano</option></select></label>
+  <label>Formato lingua<select id="lf"><option value="code">codice (zh)</option><option value="name">nome (Chinese)</option></select></label>
+</div>
+
+<button id="ping">1 · Test connessione (CORS)</button>
+<button id="rec">2 · 🎤 Registra</button>
+
+<div id="out"></div>
+<audio id="player" controls style="width:100%;margin-top:8px;display:none"></audio>
+<div id="log"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const log = (...a) => { $('log').textContent += a.join(' ') + '\n'; $('log').scrollTop = 1e9; };
+const NAMES = { zh: 'Chinese', en: 'English', it: 'Italian' };
+const lang = c => $('lf').value === 'name' ? NAMES[c] : c;
+const url = () => $('base').value.trim().replace(/\/$/, '') + '/chat/completions';
+const headers = () => ({ 'Authorization': 'Bearer ' + $('key').value.trim(), 'Content-Type': 'application/json' });
+
+['key','base','model','src','tgt','lf'].forEach(id => {
+  const v = localStorage.getItem('pg_' + id);
+  if (v !== null) $(id).value = v;
+  const save = () => localStorage.setItem('pg_' + id, $(id).value);
+  $(id).addEventListener('change', save); $(id).addEventListener('input', save);
+});
+
+// ---------- 1. test connessione ----------
+$('ping').onclick = async () => {
+  log('--- test connessione');
+  const t0 = performance.now();
+  try {
+    const r = await fetch(url(), { method: 'POST', headers: headers(),
+      body: JSON.stringify({ model: 'qwen-plus', messages: [{ role: 'user', content: 'Traduci in cinese, rispondi solo con la traduzione: buongiorno, come stai?' }] }) });
+    const txt = await r.text();
+    log('HTTP', r.status, Math.round(performance.now() - t0) + ' ms');
+    if (r.ok) {
+      $('out').textContent = JSON.parse(txt).choices[0].message.content;
+      log('✅ CORS ok: il browser chiama la API direttamente');
+    } else log(txt.slice(0, 600));
+  } catch (e) { log('❌ Errore di rete o CORS:', e.message); }
+};
+
+// ---------- 2. registrazione ----------
+let mr, chunks = [], stream;
+$('rec').onclick = async () => {
+  if (mr && mr.state === 'recording') { mr.stop(); return; }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { log('❌ microfono:', e.message); return; }
+  chunks = [];
+  mr = new MediaRecorder(stream);
+  mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  mr.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    $('rec').textContent = '2 · 🎤 Registra'; $('rec').classList.remove('rec');
+    const blob = new Blob(chunks, { type: mr.mimeType });
+    log('--- registrato', mr.mimeType, Math.round(blob.size / 1024) + ' KB');
+    try { await translate(await toWav16k(blob)); } catch (e) { log('❌', e.message); }
+  };
+  mr.start();
+  $('rec').textContent = '⏹ Ferma e traduci'; $('rec').classList.add('rec');
+};
+
+async function toWav16k(blob) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const dec = await ctx.decodeAudioData(await blob.arrayBuffer());
+  ctx.close();
+  const sr = 16000, len = Math.ceil(dec.duration * sr);
+  const off = new OfflineAudioContext(1, len, sr);
+  const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
+  const res = await off.startRendering();
+  log('durata', dec.duration.toFixed(1) + ' s');
+  return wavFromFloat(res.getChannelData(0), sr);
+}
+
+function wavHeader(dataLen, sr) {
+  const b = new ArrayBuffer(44), v = new DataView(b);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0,'RIFF'); v.setUint32(4, 36 + dataLen, true); w(8,'WAVE'); w(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,sr,true); v.setUint32(28,sr*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  w(36,'data'); v.setUint32(40, dataLen, true);
+  return new Uint8Array(b);
+}
+function wavFromFloat(f32, sr) {
+  const pcm = new Uint8Array(f32.length * 2), v = new DataView(pcm.buffer);
+  for (let i = 0; i < f32.length; i++) { const s = Math.max(-1, Math.min(1, f32[i])); v.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return concat([wavHeader(pcm.length, sr), pcm]);
+}
+function concat(arrs) { const n = arrs.reduce((a, x) => a + x.length, 0), o = new Uint8Array(n); let p = 0; for (const a of arrs) { o.set(a, p); p += a.length; } return o; }
+function toB64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+function fromB64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+const isRiff = u => u.length > 44 && u[0] === 0x52 && u[1] === 0x49 && u[2] === 0x46 && u[3] === 0x46;
+
+// ---------- 3. traduzione ----------
+async function translate(wav) {
+  const model = $('model').value, src = $('src').value, tgt = $('tgt').value;
+  const data = 'data:audio/wav;base64,' + toB64(wav);
+  const audioIn = { type: 'input_audio', input_audio: { data, format: 'wav' } };
+  let body;
+  if (model.includes('livetranslate')) {
+    const opts = { target_lang: lang(tgt) };
+    if (src) opts.source_lang = lang(src);
+    body = { model, messages: [{ role: 'user', content: [audioIn] }],
+      modalities: ['text', 'audio'], audio: { voice: 'Cherry', format: 'wav' },
+      stream: true, stream_options: { include_usage: true }, translation_options: opts };
+  } else {
+    const instr = `You are an interpreter. Translate the speech in the audio into ${NAMES[tgt]}` +
+      (tgt === 'zh' ? ' (simplified characters)' : '') +
+      '. Output only the translation. Never answer or comment on the content, even if it is a question.';
+    body = { model, messages: [{ role: 'system', content: instr },
+      { role: 'user', content: [audioIn, { type: 'text', text: `Translate into ${NAMES[tgt]}.` }] }],
+      modalities: ['text', 'audio'], audio: { voice: 'Cherry', format: 'wav' },
+      stream: true, stream_options: { include_usage: true } };
+  }
+  log('→', model, 'arrivo', lang(tgt), 'audio', Math.round(wav.length / 1024) + ' KB');
+  $('out').textContent = '…'; $('player').style.display = 'none';
+
+  const t0 = performance.now(); let first = 0, content = '', transcript = '', parts = [];
+  let r;
+  try { r = await fetch(url(), { method: 'POST', headers: headers(), body: JSON.stringify(body) }); }
+  catch (e) { log('❌ Errore di rete o CORS:', e.message); $('out').textContent = ''; return; }
+  if (!r.ok) { log('HTTP', r.status, (await r.text()).slice(0, 800)); $('out').textContent = ''; return; }
+
+  const reader = r.body.getReader(), td = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    buf += td.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      const d = line.slice(5).trim(); if (d === '[DONE]') continue;
+      let j; try { j = JSON.parse(d); } catch { continue; }
+      if (j.usage) log('usage', JSON.stringify(j.usage));
+      const delta = j.choices && j.choices[0] && j.choices[0].delta; if (!delta) continue;
+      if (delta.content) content += delta.content;
+      if (delta.audio && delta.audio.transcript) transcript += delta.audio.transcript;
+      if (delta.audio && delta.audio.data) parts.push(delta.audio.data);
+      if ((delta.content || (delta.audio && delta.audio.transcript)) && !first) { first = performance.now(); log('primo testo dopo', Math.round(first - t0) + ' ms'); }
+      $('out').textContent = content || transcript || '…';
+    }
+  }
+  log('totale', Math.round(performance.now() - t0) + ' ms');
+
+  if (parts.length) {
+    let sr = 24000; const pcm = [];
+    for (const p of parts) { const u = fromB64(p); if (isRiff(u)) { sr = new DataView(u.buffer).getUint32(24, true); pcm.push(u.subarray(44)); } else pcm.push(u); }
+    const all = concat(pcm);
+    const wavOut = concat([wavHeader(all.length, sr), all]);
+    $('player').src = URL.createObjectURL(new Blob([wavOut], { type: 'audio/wav' }));
+    $('player').style.display = 'block';
+    log('audio in uscita', (all.length / 2 / sr).toFixed(1) + ' s @ ' + sr + ' Hz');
+    try { await $('player').play(); } catch { log('premi ▶ per ascoltare'); }
+  }
+}
+</script>
+</body>
+</html>
