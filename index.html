@@ -98,6 +98,15 @@
   #chatList .t b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #chatList .t span{font-size:12px;color:var(--mist)}
 
+  /* foglio foto */
+  #photoSheet{margin:auto auto 0;width:100%;max-width:560px;border-radius:24px 24px 0 0;padding:20px 16px calc(16px + env(safe-area-inset-bottom))}
+  .sheetGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+  .tile{height:128px;border:none;border-radius:20px;background:var(--ink3);color:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-size:16px;font-weight:600}
+  .tile .ico{font-size:42px;line-height:1}
+  .tile.cam{background:var(--jade);color:#08261E}
+  .tile:active{transform:scale(.97)}
+  .sheetCancel{width:100%;height:52px;margin-top:12px;border:none;border-radius:16px;background:none;color:var(--mist);font-size:16px}
+
   /* frasi pronte */
   #phrases{margin:0;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;padding:calc(10px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));flex-direction:column}
   #phrases[open]{display:flex}
@@ -161,11 +170,11 @@
 
 <dialog id="photoSheet">
   <h3>Traduci una foto</h3>
-  <div class="btns" style="flex-direction:column">
-    <button id="camBtn" style="background:var(--jade);color:#08261E">📷 Scatta una foto</button>
-    <button id="galBtn" style="background:var(--ink3)">🖼 Scegli dalla galleria</button>
-    <button id="sheetClose" style="background:none;color:var(--mist)">Annulla</button>
+  <div class="sheetGrid">
+    <button id="camBtn" class="tile cam"><span class="ico">📷</span>Scatta una foto</button>
+    <button id="galBtn" class="tile"><span class="ico">🖼</span>Dalla galleria</button>
   </div>
+  <button id="sheetClose" class="sheetCancel">Annulla</button>
 </dialog>
 
 <dialog id="phrases">
@@ -203,11 +212,16 @@
 </dialog>
 
 <script>
-const VERSION = 'v1.0.4';
+const VERSION = 'v1.1';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
-const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
-const DEFAULT_PHOTO_MODEL = 'google/gemini-4-hydrogen';
+const DEFAULT_MODEL = 'qwen/qwen3.8-omni-flash';
+const DEFAULT_PHOTO_MODEL = 'qwen/qwen3.8-omni-flash';
+const FALLBACK_MODEL = 'google/gemini-4-hydrogen';   // usato solo se il modello scelto risponde vuoto
+if (!localStorage.getItem('pg_mig_qwen')) {          // una tantum: porta i telefoni già configurati su Qwen
+  localStorage.setItem('pg_or_model', DEFAULT_MODEL); localStorage.setItem('pg_or_photo_model', DEFAULT_PHOTO_MODEL);
+  localStorage.setItem('pg_mig_qwen', '1');
+}
 const S = {
   get key() { return localStorage.getItem('pg_or_key') || ''; },
   get model() { const m = localStorage.getItem('pg_or_model'); return (m && m !== 'google/gemini-2.5-flash') ? m : DEFAULT_MODEL; },
@@ -384,7 +398,7 @@ async function loadModels() {
   try {
     const j = await (await fetch('https://openrouter.ai/api/v1/models')).json();
     const all = j.data.filter(m => !m.id.endsWith(':batch')).map(m => ({ id: m.id, inp: m.architecture?.input_modalities || [], p: +m.pricing?.prompt * 1e6, c: +m.pricing?.completion * 1e6 }));
-    const order = (a, b) => (b.id.includes('gemini') - a.id.includes('gemini')) || a.p - b.p;
+    const order = (a, b) => ((b.id === DEFAULT_MODEL) - (a.id === DEFAULT_MODEL)) || (b.id.includes('gemini') - a.id.includes('gemini')) || a.p - b.p;
     fill($('model'), S.model, all.filter(m => m.inp.includes('audio')).sort(order), DEFAULT_MODEL);
     fill($('photoModel'), S.photoModel, all.filter(m => m.inp.includes('image') && m.inp.includes('audio')).sort(order), DEFAULT_PHOTO_MODEL);
   } catch (e) { $('testOut').textContent = 'Lista modelli non caricata: ' + e.message; }
@@ -515,9 +529,9 @@ async function translate(lang, part) {
     let r;
     try { r = await ask(S.model); }
     catch (e) {   // risposta vuota dal modello voce: riprovo una volta con il modello delle foto
-      if (!e.empty || S.photoModel === S.model) throw e;
-      el.querySelector('.tr').textContent = 'Riprovo con ' + S.photoModel.split('/').pop();
-      r = await ask(S.photoModel);
+      if (!e.empty || S.model === FALLBACK_MODEL) throw e;
+      el.querySelector('.tr').textContent = 'Riprovo con ' + FALLBACK_MODEL.split('/').pop();
+      r = await ask(FALLBACK_MODEL);
     }
     const j = parseJSON(r.text) || { heard: '', translation: r.text };
     const m = { time: Date.now(), kind: 'speech', side, lang, heard: j.heard || '', translation: j.translation || r.text,

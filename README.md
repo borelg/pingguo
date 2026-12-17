@@ -34,7 +34,7 @@ Works on Android and iPhone as an installable web app. No app store, no backend.
 1. Open the link in **Chrome** (Android) or **Safari** (iPhone).
 2. Install it: Chrome ⋮ → *Add to Home screen*; Safari Share → *Add to Home Screen*.
 3. Open the installed app, tap ⚙︎ and paste an [OpenRouter](https://openrouter.ai) API key. Set a spending limit on the key.
-4. Pick the models. Voice: any model that accepts audio (e.g. `xiaomi/mimo-v2.6-flash-mopd`, cheap and strong on Chinese). Photos: a model that accepts images (e.g. `google/gemini-4-hydrogen`).
+4. Done. Voice and photos default to `qwen/qwen3.8-omni-flash`: accurate on Mandarin and Cantonese, about a tenth of the price of Gemini. Any OpenRouter model that accepts audio can be picked in ⚙︎. If the chosen model returns an empty answer, the app retries once with `google/gemini-4-hydrogen`.
 
 On iPhone, enter the key inside the installed app: it does not share storage with Safari.
 
