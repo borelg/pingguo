@@ -203,7 +203,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v1.0';
+const VERSION = 'v1.0.1';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -238,8 +238,11 @@ const dbp = new Promise((res, rej) => {
     if (!d.objectStoreNames.contains('msgs')) d.createObjectStore('msgs', { keyPath: 'id', autoIncrement: true }).createIndex('chatId', 'chatId');
     if (!d.objectStoreNames.contains('phrases')) d.createObjectStore('phrases', { keyPath: 'id', autoIncrement: true });
   };
-  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  r.onsuccess = () => { const d = r.result; d.onversionchange = () => d.close(); res(d); };   // lascia aggiornare le versioni future
+  r.onerror = () => rej(r.error);
+  r.onblocked = () => dbWarn('Pingguo è aperto anche in un\'altra scheda o finestra con una versione vecchia: chiudila (anche dalle app recenti) e riapri l\'app.');
 });
+function dbWarn(t) { const d = document.createElement('div'); d.className = 'msg err'; d.textContent = t; $('chat').prepend(d); }
 function req(stores, mode, fn) {
   return dbp.then(d => new Promise((res, rej) => {
     const t = d.transaction(stores, mode); const out = fn(t);
@@ -272,9 +275,9 @@ function emptyState() {
     ? '<div class="empty"><div class="mark">译</div><p>Tieni premuto <b>EN</b> mentre parli tu e <b>中</b> mentre parla l\'altra persona. Rilascia per tradurre.</p></div>'
     : '<div class="empty"><div class="mark">译</div><p>Per iniziare apri le impostazioni ⚙︎ e inserisci la chiave OpenRouter.</p></div>';
 }
-function newChat() {
+function newChat(keepScreen = false) {
   chat = { id: Date.now().toString(36), created: Date.now(), updated: Date.now(), title: '', saved: false };
-  msgs = []; localStorage.setItem('pg_cur', chat.id); emptyState();
+  msgs = []; localStorage.setItem('pg_cur', chat.id); if (!keepScreen) emptyState();
 }
 async function openChat(c) {
   chat = c; localStorage.setItem('pg_cur', c.id);
@@ -284,7 +287,8 @@ async function openChat(c) {
   scroll();
 }
 async function saveMsg(m) {
-  m.chatId = chat.id; m.time = Date.now();
+  if (!chat) newChat(true);
+  m.chatId = chat.id; m.time = m.time || Date.now();
   if (!chat.saved) { chat.saved = true; chat.title = m.kind === 'photo' ? '📷 Foto' : ((m.lang === 'en' ? m.heard : m.translation) || '…'); }
   chat.updated = m.time;
   await DB.putChat(chat); m.id = await DB.addMsg(m); msgs.push(m);
@@ -442,11 +446,12 @@ async function translate(lang, part) {
     const content = [{ type: 'text', text: contextText() + INSTR[lang] }]; if (part) content.push(part);
     const r = await callModel([{ role: 'system', content: SYSTEM }, { role: 'user', content }]);
     const j = parseJSON(r.text) || { heard: '', translation: r.text };
-    const m = { kind: 'speech', side, lang, heard: j.heard || '', translation: j.translation || r.text,
+    const m = { time: Date.now(), kind: 'speech', side, lang, heard: j.heard || '', translation: j.translation || r.text,
                 pinyin: j.pinyin || '', ms: Math.round(performance.now() - t0), cost: r.cost, tokens: r.tokens };
     if (lang === 'en') { const lastThem = [...msgs].reverse().find(x => x.side === 'them' && x.kind === 'speech'); m.voice = lastThem?.lang === 'yue' ? 'zh-HK' : 'zh-CN'; }
-    await saveMsg(m); renderMsg(m, el); scroll();
+    renderMsg(m, el); scroll();
     if (lang === 'en' && S.autoSpeak) speak(m.translation, m.voice);
+    saveMsg(m).catch(e => console.warn('salvataggio non riuscito', e));
   } catch (e) { errorMsg(el, e.message); }
 }
 
@@ -583,8 +588,9 @@ async function translatePhoto(input) {
         'For a menu: one line per dish as "Chinese — English — main ingredients", and mark spicy dishes with 🌶. For a sign: translation plus what it means in practice. ' +
         'Plain text, no markdown, be concise.' },
       { type: 'image_url', image_url: { url } }] }], S.key, S.photoModel);
-    const m = { kind: 'photo', side: 'them', img: thumb, text: r.text, ms: Math.round(performance.now() - t0), cost: r.cost };
-    await saveMsg(m); renderMsg(m, el); scroll();
+    const m = { time: Date.now(), kind: 'photo', side: 'them', img: thumb, text: r.text, ms: Math.round(performance.now() - t0), cost: r.cost };
+    renderMsg(m, el); scroll();
+    saveMsg(m).catch(e => console.warn('salvataggio non riuscito', e));
   } catch (e) { errorMsg(el, e.message); }
 }
 
@@ -662,10 +668,14 @@ $('phAddBtn').onclick = async () => {
 };
 
 // ================= avvio =================
+const savedCur = localStorage.getItem('pg_cur');
+newChat();   // subito una chat valida; poi, se c'è, riapro quella salvata
 (async () => {
-  const cur = localStorage.getItem('pg_cur');
-  const c = (await DB.chats()).find(x => x.id === cur);
-  if (c) await openChat(c); else newChat();
+  try {
+    const cur = savedCur;
+    const c = (await DB.chats()).find(x => x.id === cur);
+    if (c && !msgs.length) await openChat(c);
+  } catch (e) { dbWarn('Archivio non disponibile: le traduzioni funzionano ma non vengono salvate. (' + e.message + ')'); }
 })();
 </script>
 </body>
