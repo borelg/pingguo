@@ -21,7 +21,7 @@
 </style>
 </head>
 <body>
-<h2>Pingguo · test Gemma 4 offline <small style="font-size:13px;color:#888">v8</small></h2>
+<h2>Pingguo · test Gemma 4 offline <small style="font-size:13px;color:#888">v9</small></h2>
 <div id="status">Controllo il dispositivo…</div>
 <progress id="prog" max="1" value="0" style="display:none"></progress>
 
@@ -38,8 +38,8 @@
 <button id="asrDl" class="sec">🎙 Scarica voce offline (EN + 中文)</button>
 <label><button id="photoBtn" disabled>📷 Foto cinese → EN</button>
   <input id="photo" type="file" accept="image/*" capture="environment" style="display:none"></label>
-<textarea id="txt" placeholder="Oppure scrivi in inglese…"></textarea>
-<button id="sendTxt" class="sec" disabled>Traduci testo EN → 中文</button>
+<textarea id="txt" placeholder="Scrivi o detta con il microfono della tastiera (EN o 中文)…"></textarea>
+<button id="sendTxt" class="sec" disabled>Traduci testo (EN ⇄ 中文 automatico)</button>
 
 <div id="out"></div>
 <button id="speak" class="sec" style="display:none">🔊 Leggi il cinese</button>
@@ -301,7 +301,12 @@ $('photo').onchange = async () => {
 };
 
 // ---------- testo ----------
-$('sendTxt').onclick = () => { const t = $('txt').value.trim(); if (t) run([{ type: 'text', text: P_EN_TEXT(t) }], 'testo EN→中文'); };
+$('sendTxt').onclick = () => {
+  const t = $('txt').value.trim(); if (!t) return;
+  const isZh = /[\u3400-\u9fff]/.test(t);   // la direzione la decide il codice, non il modello
+  if (isZh) run([{ type: 'text', text: P_ZH_TEXT(t) }], 'testo 中文→EN', false, '中文: ' + t + '\nEN: ');
+  else run([{ type: 'text', text: P_EN_TEXT(t) }], 'testo EN→中文', false, 'EN: ' + t + '\n');
+};
 
 // ---------- voce ----------
 $('speak').onclick = () => {
