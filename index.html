@@ -38,7 +38,8 @@
   .msg.them{align-self:flex-start;border-bottom-left-radius:6px;box-shadow:inset 3px 0 0 var(--cinnabar)}
   .msg.err{align-self:center;background:#3A1E26;font-size:14px;max-width:92%;box-shadow:none}
   .src{font-size:14px;line-height:1.35;color:var(--mist);margin-bottom:4px}
-  .src.han{font-family:var(--han)}
+  .src.han{font-family:var(--han);font-size:21px;line-height:1.3;color:#D7DEE8;margin-bottom:2px}
+  .py.under{font-size:14px;color:var(--mist);margin:0 0 6px}
   .tr{font-size:22px;line-height:1.32;white-space:pre-wrap}
   .tr.han{font-family:var(--han);font-size:31px;line-height:1.28;letter-spacing:.5px}
   .py{font-size:15px;color:#C9D2E0;margin-top:4px}
@@ -159,7 +160,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v0.7';
+const VERSION = 'v0.8';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -280,13 +281,19 @@ function renderMsg(m, el) {
     return el;
   }
   const toZh = m.lang === 'en';
-  el.innerHTML = (m.heard ? `<div class="src ${toZh ? '' : 'han'}">${esc(m.heard)}</div>` : '') +
-    `<div class="tr ${toZh ? 'han' : ''}">${esc(m.translation)}</div>` +
-    (m.pinyin ? `<div class="py">${esc(m.pinyin)}</div>` : '') +
-    `<div class="foot">${toZh ? '<button class="act say" aria-label="Leggi">🔊</button><button class="act big">⤢ Mostra</button>' : ''}${meta}</div>`;
-  if (toZh) {
+  if (toZh) {   // io: inglese piccolo, cinese grande, pinyin
+    el.innerHTML = (m.heard ? `<div class="src">${esc(m.heard)}</div>` : '') +
+      `<div class="tr han">${esc(m.translation)}</div>` +
+      (m.pinyin ? `<div class="py">${esc(m.pinyin)}</div>` : '') +
+      `<div class="foot"><button class="act say" aria-label="Leggi">🔊</button><button class="act big">⤢ Mostra</button>${meta}</div>`;
     el.querySelector('.say').onclick = () => speak(m.translation);
     el.querySelector('.big').onclick = () => showBig(m);
+  } else {      // l'altra persona: cinese, pinyin, inglese grande
+    el.innerHTML = (m.heard ? `<div class="src han">${esc(m.heard)}</div>` : '') +
+      (m.pinyin ? `<div class="py under">${esc(m.pinyin)}</div>` : '') +
+      `<div class="tr">${esc(m.translation)}</div>` +
+      `<div class="foot">${m.heard ? '<button class="act say" aria-label="Riascolta in cinese">🔊</button>' : ''}${meta}</div>`;
+    const b = el.querySelector('.say'); if (b) b.onclick = () => speak(m.heard);
   }
   return el;
 }
@@ -375,7 +382,7 @@ const INSTR = {
   en: 'The audio/text is spoken by the traveller in English (Italian accent possible). Translate it into natural spoken Mandarin Chinese, simplified characters. ' +
       'JSON format: {"heard": "<what was said, in English>", "translation": "<Chinese>", "pinyin": "<pinyin with tone marks>"}',
   zh: 'The audio/text is spoken by a local person in Mandarin Chinese (southern / Cantonese accent possible). Translate it into natural English. ' +
-      'JSON format: {"heard": "<what was said, in simplified Chinese>", "translation": "<English>"}',
+      'JSON format: {"heard": "<what was said, in simplified Chinese>", "pinyin": "<pinyin of what was said, with tone marks>", "translation": "<English>"}',
 };
 async function translate(lang, part) {
   const side = lang === 'en' ? 'me' : 'them';
@@ -385,7 +392,7 @@ async function translate(lang, part) {
     const r = await callModel([{ role: 'system', content: SYSTEM }, { role: 'user', content }]);
     const j = parseJSON(r.text) || { heard: '', translation: r.text };
     const m = { kind: 'speech', side, lang, heard: j.heard || '', translation: j.translation || r.text,
-                pinyin: lang === 'en' ? (j.pinyin || '') : '', ms: Math.round(performance.now() - t0), cost: r.cost, tokens: r.tokens };
+                pinyin: j.pinyin || '', ms: Math.round(performance.now() - t0), cost: r.cost, tokens: r.tokens };
     await saveMsg(m); renderMsg(m, el); scroll();
     if (lang === 'en' && S.autoSpeak) speak(m.translation);
   } catch (e) { errorMsg(el, e.message); }
