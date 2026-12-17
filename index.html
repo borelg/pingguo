@@ -144,9 +144,11 @@
 <dialog id="settings">
   <h3>Impostazioni</h3>
   <label>Chiave OpenRouter<input id="key" type="password" autocomplete="off" placeholder="sk-or-…"></label>
-  <label>Modello (accetta audio e foto)<select id="model"></select></label>
+  <label>Modello per la voce<select id="model"></select></label>
+  <label>Modello per le foto<select id="photoModel"></select></label>
   <div class="chk"><input id="autoSpeak" type="checkbox"><span>Leggi il cinese ad alta voce in automatico</span></div>
   <div class="chk"><input id="wake" type="checkbox"><span>Tieni lo schermo acceso con l'app aperta</span></div>
+  <div class="btns"><button id="vibBtn" style="background:var(--ink3)">Prova vibrazione</button></div>
   <div class="btns">
     <button id="testBtn" style="background:var(--ink3)">Prova connessione</button>
     <button id="saveBtn" style="background:var(--jade);color:#08261E">Salva</button>
@@ -157,13 +159,15 @@
 </dialog>
 
 <script>
-const VERSION = 'v0.6';
+const VERSION = 'v0.7';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
+const DEFAULT_PHOTO_MODEL = 'google/gemini-4-hydrogen';
 const S = {
   get key() { return localStorage.getItem('pg_or_key') || ''; },
   get model() { const m = localStorage.getItem('pg_or_model'); return (m && m !== 'google/gemini-2.5-flash') ? m : DEFAULT_MODEL; },
+  get photoModel() { return localStorage.getItem('pg_or_photo_model') || DEFAULT_PHOTO_MODEL; },
   get autoSpeak() { return localStorage.getItem('pg_autospeak') === '1'; },
   get wake() { return localStorage.getItem('pg_wake') !== '0'; },
 };
@@ -294,17 +298,18 @@ $('sayBig').onclick = () => shown && speak(shown.translation);
 
 // ================= impostazioni =================
 async function loadModels() {
-  const sel = $('model'), cur = S.model;
-  sel.innerHTML = `<option value="${esc(cur)}">${esc(cur)}</option>`; sel.value = cur;
+  const fill = (sel, cur, list, def) => {
+    if (!list.length) { sel.innerHTML = `<option value="${esc(cur)}">${esc(cur)}</option>`; sel.value = cur; return; }
+    sel.innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.id)}  ($${m.p.toFixed(2)} / $${m.c.toFixed(2)} per milione)</option>`).join('');
+    sel.value = list.some(m => m.id === cur) ? cur : (list.some(m => m.id === def) ? def : list[0].id);
+  };
+  fill($('model'), S.model, [], DEFAULT_MODEL); fill($('photoModel'), S.photoModel, [], DEFAULT_PHOTO_MODEL);
   try {
     const j = await (await fetch('https://openrouter.ai/api/v1/models')).json();
-    const ok = j.data.filter(m => { const i = m.architecture?.input_modalities || []; return i.includes('audio') && i.includes('image') && !m.id.endsWith(':batch'); })
-      .map(m => ({ id: m.id, p: +m.pricing?.prompt * 1e6, c: +m.pricing?.completion * 1e6 }))
-      .sort((a, b) => (b.id.includes('gemini') - a.id.includes('gemini')) || a.p - b.p);
-    if (ok.length) {
-      sel.innerHTML = ok.map(m => `<option value="${esc(m.id)}">${esc(m.id)}  ($${m.p.toFixed(2)} / $${m.c.toFixed(2)} per milione)</option>`).join('');
-      sel.value = ok.some(m => m.id === cur) ? cur : (ok.some(m => m.id === DEFAULT_MODEL) ? DEFAULT_MODEL : ok[0].id);
-    }
+    const all = j.data.filter(m => !m.id.endsWith(':batch')).map(m => ({ id: m.id, inp: m.architecture?.input_modalities || [], p: +m.pricing?.prompt * 1e6, c: +m.pricing?.completion * 1e6 }));
+    const order = (a, b) => (b.id.includes('gemini') - a.id.includes('gemini')) || a.p - b.p;
+    fill($('model'), S.model, all.filter(m => m.inp.includes('audio')).sort(order), DEFAULT_MODEL);
+    fill($('photoModel'), S.photoModel, all.filter(m => m.inp.includes('image') && m.inp.includes('audio')).sort(order), DEFAULT_PHOTO_MODEL);
   } catch (e) { $('testOut').textContent = 'Lista modelli non caricata: ' + e.message; }
 }
 async function showSpent() {
@@ -318,10 +323,16 @@ $('setBtn').onclick = () => {
 $('saveBtn').onclick = () => {
   localStorage.setItem('pg_or_key', $('key').value.trim());
   localStorage.setItem('pg_or_model', $('model').value || DEFAULT_MODEL);
+  localStorage.setItem('pg_or_photo_model', $('photoModel').value || DEFAULT_PHOTO_MODEL);
   localStorage.setItem('pg_autospeak', $('autoSpeak').checked ? '1' : '0');
   localStorage.setItem('pg_wake', $('wake').checked ? '1' : '0');
   if (S.wake) keepAwake(); else releaseAwake();
   $('settings').close(); if (!msgs.length) emptyState();
+};
+$('vibBtn').onclick = () => {
+  if (!navigator.vibrate) { $('testOut').textContent = 'Questo browser non permette alle pagine di vibrare (succede su iPhone).'; return; }
+  const ok = navigator.vibrate([60, 80, 60]);
+  $('testOut').textContent = ok ? 'Vibrazione inviata. Se non l\'hai sentita, controlla che il telefono non sia in modalità silenziosa e che "Vibrazione e feedback aptico" sia attivo nelle impostazioni di Android.' : 'Il browser ha rifiutato la vibrazione.';
 };
 $('testBtn').onclick = async () => {
   $('testOut').textContent = 'Provo…'; const t0 = performance.now();
@@ -407,7 +418,7 @@ const MAX_REC_MS = 60000;
 const LABELS = { en: ['Tieni premuto', 'Rilascia per tradurre'], zh: ['按住说话', '松开翻译'] };
 let wantRec = false, recTimer = null;
 function haptic() {
-  if (navigator.vibrate) { navigator.vibrate(15); return; }
+  if (navigator.vibrate) { navigator.vibrate(30); return; }
   try { $('hapticLbl').click(); } catch {}   // iPhone: il "switch" nascosto produce un breve tocco aptico
 }
 function resetBtn(lang) {
@@ -502,7 +513,7 @@ $('photo').onchange = async () => {
       { type: 'text', text: 'This photo contains Chinese text (menu, sign, label, ticket…). Translate it into English for a traveller. ' +
         'For a menu: one line per dish as "Chinese — English — main ingredients", and mark spicy dishes with 🌶. For a sign: translation plus what it means in practice. ' +
         'Plain text, no markdown, be concise.' },
-      { type: 'image_url', image_url: { url } }] }]);
+      { type: 'image_url', image_url: { url } }] }], S.key, S.photoModel);
     const m = { kind: 'photo', side: 'them', img: thumb, text: r.text, ms: Math.round(performance.now() - t0), cost: r.cost };
     await saveMsg(m); renderMsg(m, el); scroll();
   } catch (e) { errorMsg(el, e.message); }
