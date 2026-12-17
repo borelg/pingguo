@@ -42,6 +42,7 @@
 <div id="out"></div>
 <button id="speak" class="sec" style="display:none">🔊 Leggi il cinese</button>
 <div id="log"></div>
+<button id="del" class="sec" style="margin-top:20px;background:#522">🗑 Elimina modello</button>
 
 <script type="module">
 import { Engine, Backend, SamplerType } from 'https://cdn.jsdelivr.net/npm/@litert-lm/core@0.20.1/+esm';
@@ -112,22 +113,24 @@ $('load').onclick = async () => {
   $('load').disabled = true; status('Carico il modello sulla GPU… (può richiedere 30–90 s)');
   const t0 = performance.now();
   try {
-    engine = await Engine.create({
-      model: f,
-      visionBackend: Backend.GPU,
-      audioBackend: Backend.CPU,
-      mainExecutorSettings: { maxNumTokens: 4096, maxNumImages: 1 },
-    });
-    const s = ((performance.now() - t0) / 1000).toFixed(1);
-    log('Modello caricato in', s, 's');
+    const opts = b => ({ model: f, visionBackend: Backend.GPU, audioBackend: b,
+                         mainExecutorSettings: { maxNumTokens: 4096, maxNumImages: 1 } });
+    try { engine = await Engine.create(opts(Backend.GPU)); log('Audio encoder: GPU'); }
+    catch (e) { log('Audio su GPU non disponibile, uso CPU:', e.message); engine = await Engine.create(opts(Backend.CPU)); log('Audio encoder: CPU'); }
+    log('Modello caricato in', ((performance.now() - t0) / 1000).toFixed(1), 's');
+    status('Riscaldamento (prima esecuzione)…');
+    const w0 = performance.now();
+    await run([{ type: 'text', text: 'Translate into Chinese: hello' }], 'warm-up testo', true);
+    await run([{ type: 'text', text: 'Translate this English speech into Chinese.' }, { type: 'audio', data: silenceWav(1) }], 'warm-up audio', true);
+    log('Riscaldamento in', ((performance.now() - w0) / 1000).toFixed(1), 's');
     status('Pronto ✓ (offline)'); ['recZh', 'recEn', 'photoBtn', 'sendTxt'].forEach(id => $(id).disabled = false);
   } catch (e) { status('Errore caricamento: ' + e.message); log('❌', e.stack || e); $('load').disabled = false; }
 };
 
 // ---------- una traduzione = una conversazione nuova ----------
-async function run(content, label) {
+async function run(content, label, quiet = false) {
   if (!engine || busy) return; busy = true;
-  $('out').textContent = '…'; $('speak').style.display = 'none';
+  if (!quiet) { $('out').textContent = '…'; $('speak').style.display = 'none'; }
   const t0 = performance.now(); let first = 0, text = '';
   let conv;
   try {
@@ -139,10 +142,11 @@ async function run(content, label) {
     for await (const chunk of conv.sendMessageStreaming({ role: 'user', content })) {
       for (const item of chunk.content ?? []) if (item.type === 'text') {
         if (!first) { first = performance.now(); log(label, '· primo testo dopo', Math.round(first - t0), 'ms'); }
-        text += item.text; $('out').textContent = text;
+        text += item.text; if (!quiet) $('out').textContent = text;
       }
     }
     log(label, '· totale', Math.round(performance.now() - t0), 'ms');
+    if (quiet) return;
     const m = text.match(/中文\s*[:：]\s*(.+)/);
     lastZh = m ? m[1].trim() : '';
     if (lastZh) $('speak').style.display = 'block';
@@ -182,6 +186,21 @@ async function toggleRec(which) {
 }
 $('recZh').onclick = () => toggleRec('zh');
 $('recEn').onclick = () => toggleRec('en');
+
+function silenceWav(sec) {
+  const n = 16000 * sec, b = new ArrayBuffer(44 + n * 2), v = new DataView(b);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0,'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8,'WAVE'); w(12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true);
+  v.setUint16(22,1,true); v.setUint32(24,16000,true); v.setUint32(28,32000,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  w(36,'data'); v.setUint32(40, n * 2, true);
+  return new Blob([b], { type: 'audio/wav' });
+}
+
+$('del').onclick = async () => {
+  if (!confirm('Eliminare il modello scaricato (2,3 GB)?')) return;
+  try { const dir = await navigator.storage.getDirectory(); await dir.removeEntry(FILE_NAME); } catch {}
+  localStorage.removeItem('pg_model_size'); status('Modello eliminato.'); log('Modello eliminato');
+};
 
 async function toWav16k(blob) {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
