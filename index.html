@@ -126,7 +126,8 @@
     <button id="kbBtn">⌨︎ Scrivi</button>
   </div>
   <div id="textRow"><textarea id="txt" rows="1" placeholder="English o 中文"></textarea><button id="sendTxt">Traduci</button></div>
-  <input id="photo" type="file" accept="image/*" hidden>
+  <input id="photoCam" type="file" accept="image/*" capture="environment" hidden>
+  <input id="photoGal" type="file" accept="image/*" hidden>
   <label id="hapticLbl" aria-hidden="true" style="position:fixed;left:-100px;top:0;opacity:0;pointer-events:none"><input type="checkbox" switch tabindex="-1"></label>
 </footer>
 
@@ -135,6 +136,15 @@
   <div class="py" id="showPy"></div>
   <div class="bar"><button id="flipBtn">⟲ Gira</button><button id="sayBig">🔊 Leggi</button><button id="closeShow">Chiudi</button></div>
 </div>
+
+<dialog id="photoSheet">
+  <h3>Traduci una foto</h3>
+  <div class="btns" style="flex-direction:column">
+    <button id="camBtn" style="background:var(--jade);color:#08261E">📷 Scatta una foto</button>
+    <button id="galBtn" style="background:var(--ink3)">🖼 Scegli dalla galleria</button>
+    <button id="sheetClose" style="background:none;color:var(--mist)">Annulla</button>
+  </div>
+</dialog>
 
 <dialog id="drawer">
   <h3>Conversazioni</h3>
@@ -160,7 +170,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v0.8';
+const VERSION = 'v0.9';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -509,9 +519,15 @@ function resized(img, max, q) {
   const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', q);
 }
-$('photoBtn').onclick = () => $('photo').click();
-$('photo').onchange = async () => {
-  const file = $('photo').files[0]; $('photo').value = ''; if (!file) return;
+$('photoBtn').onclick = () => $('photoSheet').showModal();
+$('photoSheet').onclick = e => { if (e.target === $('photoSheet')) $('photoSheet').close(); };
+$('sheetClose').onclick = () => $('photoSheet').close();
+$('camBtn').onclick = () => { $('photoSheet').close(); $('photoCam').click(); };
+$('galBtn').onclick = () => { $('photoSheet').close(); $('photoGal').click(); };
+$('photoCam').onchange = e => translatePhoto(e.target);
+$('photoGal').onchange = e => translatePhoto(e.target);
+async function translatePhoto(input) {
+  const file = input.files[0]; input.value = ''; if (!file) return;
   const img = await createImageBitmap(file);
   const url = resized(img, 1600, 0.85), thumb = resized(img, 640, 0.7);
   const el = pending('them'); const t0 = performance.now();
@@ -524,7 +540,7 @@ $('photo').onchange = async () => {
     const m = { kind: 'photo', side: 'them', img: thumb, text: r.text, ms: Math.round(performance.now() - t0), cost: r.cost };
     await saveMsg(m); renderMsg(m, el); scroll();
   } catch (e) { errorMsg(el, e.message); }
-};
+}
 
 // ================= avvio =================
 (async () => {
