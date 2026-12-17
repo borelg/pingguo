@@ -21,7 +21,7 @@
 </style>
 </head>
 <body>
-<h2>Pingguo · test Gemma 4 offline</h2>
+<h2>Pingguo · test Gemma 4 offline <small style="font-size:13px;color:#888">v8</small></h2>
 <div id="status">Controllo il dispositivo…</div>
 <progress id="prog" max="1" value="0" style="display:none"></progress>
 
@@ -35,6 +35,7 @@
   <button id="recEn" disabled>🎤 EN → 中文</button>
 </div>
 <label style="display:block;margin-top:10px;font-size:15px;color:#ccc"><input id="native" type="checkbox" checked style="width:auto;margin-right:8px">Riconoscimento vocale del telefono (più veloce)</label>
+<button id="asrDl" class="sec">🎙 Scarica voce offline (EN + 中文)</button>
 <label><button id="photoBtn" disabled>📷 Foto cinese → EN</button>
   <input id="photo" type="file" accept="image/*" capture="environment" style="display:none"></label>
 <textarea id="txt" placeholder="Oppure scrivi in inglese…"></textarea>
@@ -166,6 +167,32 @@ const P_PHOTO = 'This photo contains Chinese text (for example a menu, a sign or
 let mr = null, chunks = [], stream = null, rec = null;
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const P_ZH_TEXT = t => 'Translate this Mandarin Chinese text into natural English. Reply with only the English translation.\n\nText: ' + t;
+const LANGS = ['en-US', 'zh-CN'];
+async function asrStatus() {
+  if (!SR) { log('SpeechRecognition: non disponibile'); return; }
+  for (const l of LANGS) {
+    let st = '?';
+    try {
+      if (SR.available) st = await SR.available({ langs: [l], processLocally: true });
+      else if (SR.availableOnDevice) st = await SR.availableOnDevice(l);
+      else st = 'API offline assente';
+    } catch (e) { st = 'errore: ' + e.message; }
+    log('Voce offline', l + ':', st);
+  }
+}
+asrStatus();
+$('asrDl').onclick = async () => {
+  if (!SR) return;
+  for (const l of LANGS) {
+    try {
+      let ok;
+      if (SR.install) ok = await SR.install({ langs: [l], processLocally: true });
+      else if (SR.installOnDevice) ok = await SR.installOnDevice(l);
+      log('Installazione voce offline', l + ':', ok);
+    } catch (e) { log('❌ installazione', l, e.message); }
+  }
+  setTimeout(asrStatus, 3000);
+};
 const btnOf = w => $(w === 'zh' ? 'recZh' : 'recEn');
 const resetBtn = w => { const b = btnOf(w); b.classList.remove('rec'); b.textContent = w === 'zh' ? '🎤 中文 → EN' : '🎤 EN → 中文'; };
 
@@ -181,13 +208,17 @@ function startNative(which, local) {
     }
     $('out').textContent = finalText + interim;
   };
+  const me = rec;
   rec.onerror = e => {
     log('ASR errore:', e.error, local ? '(locale)' : '(standard)');
-    if (local && ['language-not-supported', 'service-not-allowed'].includes(e.error)) retry = true;
+    if (local && ['language-not-supported', 'service-not-allowed'].includes(e.error) && !retry) {
+      retry = true; try { me.abort(); } catch {}
+      rec = null; log('riprovo con il riconoscimento standard (serve rete)'); startNative(which, false);
+    }
   };
   rec.onend = async () => {
+    if (retry) return;
     rec = null;
-    if (retry) { log('riprovo senza processLocally'); startNative(which, false); return; }
     resetBtn(which);
     const t = (finalText || interim).trim();
     log('ASR', rec?.lang || which, ((performance.now() - t0) / 1000).toFixed(1) + ' s:', t);
