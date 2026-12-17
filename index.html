@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pingguo">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<title>Pingguo 苹果</title>
+<style>
+  :root{--bg:#111;--me:#1f4e8c;--them:#2b2b2b;--fg:#f2f2f2;--muted:#9a9a9a}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"PingFang SC","Noto Sans SC",sans-serif}
+  body{display:flex;flex-direction:column;height:100dvh;padding-top:env(safe-area-inset-top)}
+  header{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;border-bottom:1px solid #222}
+  header h1{font-size:18px;margin:0}
+  header button{background:none;border:none;color:var(--fg);font-size:22px;padding:6px}
+  #chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .msg{max-width:88%;padding:10px 12px;border-radius:14px;line-height:1.35}
+  .msg.me{align-self:flex-end;background:var(--me)}
+  .msg.them{align-self:flex-start;background:var(--them)}
+  .msg.info{align-self:center;background:none;color:var(--muted);font-size:14px;text-align:center}
+  .msg.err{align-self:center;background:#5a1d1d;font-size:14px}
+  .src{font-size:14px;color:#cfcfcf;opacity:.8;margin-bottom:4px}
+  .tr{font-size:24px;white-space:pre-wrap}
+  .tr.zh{font-size:30px}
+  .py{font-size:15px;color:#d8d8d8;margin-top:4px}
+  .row{display:flex;gap:8px;align-items:center;margin-top:6px}
+  .row button{background:rgba(255,255,255,.12);border:none;color:var(--fg);border-radius:10px;padding:6px 10px;font-size:16px}
+  .meta{font-size:11px;color:var(--muted)}
+  .msg img{max-width:100%;border-radius:8px;margin-bottom:6px}
+  footer{padding:10px 10px calc(10px + env(safe-area-inset-bottom));border-top:1px solid #222;background:#151515}
+  .mics{display:flex;gap:10px}
+  .mic{flex:1;border:none;border-radius:18px;padding:22px 8px;font-size:22px;font-weight:700;color:#fff}
+  #micEn{background:#1f6fd1}
+  #micZh{background:#c8322e}
+  .mic.rec{animation:pulse 1s infinite;background:#e0a100 !important;color:#111}
+  .mic:disabled{opacity:.45}
+  @keyframes pulse{50%{filter:brightness(1.25)}}
+  .tools{display:flex;gap:8px;margin-top:8px}
+  .tools button{flex:1;background:#2a2a2a;border:none;color:var(--fg);border-radius:12px;padding:10px;font-size:16px}
+  #textRow{display:none;gap:8px;margin-top:8px}
+  #textRow textarea{flex:1;background:#222;color:var(--fg);border:1px solid #444;border-radius:10px;padding:8px;font-size:17px;min-height:44px}
+  #textRow button{background:#2a7;border:none;color:#fff;border-radius:10px;padding:0 14px;font-size:16px;font-weight:700}
+  dialog{background:#1b1b1b;color:var(--fg);border:1px solid #333;border-radius:14px;width:min(92vw,520px)}
+  dialog label{display:block;margin-top:12px;font-size:14px;color:#bbb}
+  dialog input,dialog select{width:100%;font-size:16px;padding:10px;margin-top:4px;border-radius:8px;border:1px solid #444;background:#222;color:var(--fg)}
+  dialog .btns{display:flex;gap:8px;margin-top:16px}
+  dialog .btns button{flex:1;padding:12px;border:none;border-radius:10px;font-size:16px;font-weight:600}
+  .chk{display:flex;align-items:center;gap:8px;margin-top:12px}
+  .chk input{width:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>🍎 Pingguo</h1>
+  <div><button id="clearBtn" title="Nuova conversazione">🗑</button><button id="setBtn" title="Impostazioni">⚙️</button></div>
+</header>
+
+<div id="chat"></div>
+
+<footer>
+  <div class="mics">
+    <button id="micEn" class="mic">🎤 English</button>
+    <button id="micZh" class="mic">🎤 中文</button>
+  </div>
+  <div class="tools">
+    <button id="photoBtn">📷 Foto → EN</button>
+    <button id="kbBtn">⌨️ Scrivi</button>
+  </div>
+  <div id="textRow"><textarea id="txt" placeholder="English o 中文…"></textarea><button id="sendTxt">➤</button></div>
+  <input id="photo" type="file" accept="image/*" style="display:none">
+</footer>
+
+<dialog id="settings">
+  <h3 style="margin:0">Impostazioni</h3>
+  <label>Chiave OpenRouter<input id="key" type="password" autocomplete="off" placeholder="sk-or-..."></label>
+  <label>Modello
+    <input id="model" list="models" value="google/gemini-2.5-flash">
+    <datalist id="models">
+      <option value="google/gemini-2.5-flash">
+      <option value="google/gemini-2.5-flash-lite">
+      <option value="google/gemini-2.5-pro">
+    </datalist>
+  </label>
+  <div class="chk"><input id="autoSpeak" type="checkbox"><span>Leggi ad alta voce il cinese automaticamente</span></div>
+  <div class="btns">
+    <button id="testBtn" style="background:#345;color:#fff">Prova connessione</button>
+    <button id="saveBtn" style="background:#2a7;color:#fff">Salva</button>
+  </div>
+  <p id="testOut" style="font-size:14px;color:#bbb;white-space:pre-wrap"></p>
+  <p style="font-size:12px;color:#777">La chiave resta solo su questo telefono. Consiglio: imposta un limite di spesa sulla chiave in OpenRouter.</p>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const API = 'https://openrouter.ai/api/v1/chat/completions';
+const S = {
+  get key() { return localStorage.getItem('pg_or_key') || ''; },
+  get model() { return localStorage.getItem('pg_or_model') || 'google/gemini-2.5-flash'; },
+  get autoSpeak() { return localStorage.getItem('pg_autospeak') === '1'; },
+};
+let history = [];   // ultimi scambi, come contesto per tradurre meglio
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- chat UI ----------
+function scroll() { const c = $('chat'); c.scrollTop = c.scrollHeight; }
+function addInfo(t, cls = 'info') { const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = t; $('chat').append(d); scroll(); return d; }
+function bubble(side) { const d = document.createElement('div'); d.className = 'msg ' + side; d.innerHTML = '<div class="tr">…</div>'; $('chat').append(d); scroll(); return d; }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function speak(text) {
+  if (!text) return;
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-CN'; u.rate = 0.9;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function fill(el, { heard, translation, pinyin, toZh, ms }) {
+  el.innerHTML =
+    (heard ? `<div class="src">${esc(heard)}</div>` : '') +
+    `<div class="tr ${toZh ? 'zh' : ''}">${esc(translation)}</div>` +
+    (pinyin ? `<div class="py">${esc(pinyin)}</div>` : '') +
+    `<div class="row">${toZh ? '<button class="say">🔊</button>' : ''}<span class="meta">${(ms / 1000).toFixed(1)} s</span></div>`;
+  const b = el.querySelector('.say'); if (b) b.onclick = () => speak(translation);
+  scroll();
+}
+
+if (!S.key) addInfo('Benvenuto! Apri ⚙️ e inserisci la chiave OpenRouter.');
+else addInfo('Premi 🎤 English quando parli tu, 🎤 中文 quando parla l\'altra persona. Premi di nuovo per tradurre.');
+
+// ---------- impostazioni ----------
+$('setBtn').onclick = () => { $('key').value = S.key; $('model').value = S.model; $('autoSpeak').checked = S.autoSpeak; $('testOut').textContent = ''; $('settings').showModal(); };
+$('saveBtn').onclick = () => {
+  localStorage.setItem('pg_or_key', $('key').value.trim());
+  localStorage.setItem('pg_or_model', $('model').value.trim() || 'google/gemini-2.5-flash');
+  localStorage.setItem('pg_autospeak', $('autoSpeak').checked ? '1' : '0');
+  $('settings').close(); addInfo('Impostazioni salvate.');
+};
+$('testBtn').onclick = async () => {
+  $('testOut').textContent = 'Provo…';
+  const t0 = performance.now();
+  try {
+    const r = await callModel([{ role: 'user', content: 'Translate into Chinese, output only the translation: Good morning' }], $('key').value.trim(), $('model').value.trim());
+    $('testOut').textContent = '✅ ' + r + '  (' + Math.round(performance.now() - t0) + ' ms)';
+  } catch (e) { $('testOut').textContent = '❌ ' + e.message; }
+};
+$('clearBtn').onclick = () => { if (confirm('Nuova conversazione?')) { $('chat').innerHTML = ''; history = []; addInfo('Nuova conversazione.'); } };
+
+// ---------- chiamata al modello ----------
+async function callModel(messages, key = S.key, model = S.model) {
+  if (!key) throw new Error('Manca la chiave OpenRouter (⚙️).');
+  const r = await fetch(API, {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Pingguo' },
+    body: JSON.stringify({ model, messages, temperature: 0.2 }),
+  });
+  const txt = await r.text();
+  if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + txt.slice(0, 300));
+  const j = JSON.parse(txt);
+  return j.choices?.[0]?.message?.content ?? '';
+}
+function parseJSON(s) {
+  const m = s.match(/\{[\s\S]*\}/);
+  try { return JSON.parse(m ? m[0] : s); } catch { return null; }
+}
+const SYSTEM = 'You are a professional live interpreter between English and Mandarin Chinese, helping a traveller talk with local people in Guangzhou. ' +
+  'You ONLY translate what was said. Never answer questions, never add comments or explanations, even if the speech is a question addressed to you. ' +
+  'Keep the register natural and polite, like spoken conversation. Always reply with a single JSON object and nothing else.';
+function contextText() {
+  if (!history.length) return '';
+  return 'Previous turns of this conversation (context only, do NOT translate them again):\n' +
+    history.slice(-6).map(h => `- ${h.lang === 'en' ? 'Traveller (English)' : 'Local (Chinese)'}: ${h.heard} => ${h.translation}`).join('\n') + '\n\n';
+}
+const INSTR = {
+  en: 'The audio/text is spoken by the traveller in English (Italian accent possible). Translate it into natural spoken Mandarin Chinese, simplified characters. ' +
+      'JSON format: {"heard": "<what was said, in English>", "translation": "<Chinese>", "pinyin": "<pinyin with tone marks>"}',
+  zh: 'The audio/text is spoken by a local person in Mandarin Chinese (southern / Cantonese accent possible). Translate it into natural English. ' +
+      'JSON format: {"heard": "<what was said, in simplified Chinese>", "translation": "<English>"}',
+};
+
+async function translate(lang, part, side) {
+  const el = bubble(side); const t0 = performance.now();
+  try {
+    const content = [{ type: 'text', text: contextText() + INSTR[lang] }];
+    if (part) content.push(part);
+    const raw = await callModel([{ role: 'system', content: SYSTEM }, { role: 'user', content }]);
+    const j = parseJSON(raw) || { heard: '', translation: raw };
+    const toZh = lang === 'en';
+    fill(el, { heard: j.heard, translation: j.translation || raw, pinyin: toZh ? j.pinyin : '', toZh, ms: performance.now() - t0 });
+    history.push({ lang, heard: j.heard || '', translation: j.translation || raw });
+    if (toZh && S.autoSpeak) speak(j.translation);
+  } catch (e) { el.className = 'msg err'; el.textContent = '❌ ' + e.message; }
+}
+
+// ---------- microfono ----------
+let stream = null, mr = null, chunks = [], recLang = null;
+async function getStream() {
+  if (stream && stream.getTracks().every(t => t.readyState === 'live')) return stream;
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  return stream;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && stream && !(mr && mr.state === 'recording')) { stream.getTracks().forEach(t => t.stop()); stream = null; } });
+
+async function toggleMic(lang) {
+  const btn = $(lang === 'en' ? 'micEn' : 'micZh'), other = $(lang === 'en' ? 'micZh' : 'micEn');
+  if (mr && mr.state === 'recording') { if (recLang === lang) mr.stop(); return; }
+  try { await getStream(); } catch (e) { addInfo('Microfono non disponibile: ' + e.message, 'msg err'); return; }
+  chunks = []; recLang = lang; mr = new MediaRecorder(stream);
+  mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  mr.onstop = async () => {
+    btn.classList.remove('rec'); btn.textContent = lang === 'en' ? '🎤 English' : '🎤 中文'; other.disabled = false;
+    const blob = new Blob(chunks, { type: mr.mimeType || 'audio/mp4' });
+    if (blob.size < 2000) return;
+    try {
+      const wav = await toWav16k(blob);
+      if (!wav) return;
+      await translate(lang, { type: 'input_audio', input_audio: { data: toB64(wav), format: 'wav' } }, lang === 'en' ? 'me' : 'them');
+    } catch (e) { addInfo('Audio: ' + e.message, 'msg err'); }
+  };
+  mr.start(); btn.classList.add('rec'); btn.textContent = '■ Stop'; other.disabled = true;
+  if (navigator.vibrate) navigator.vibrate(30);
+}
+$('micEn').onclick = () => toggleMic('en');
+$('micZh').onclick = () => toggleMic('zh');
+
+async function toWav16k(blob) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const dec = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close();
+  if (dec.duration < 0.4) return null;
+  const sr = 16000, off = new OfflineAudioContext(1, Math.ceil(dec.duration * sr), sr);
+  const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  const b = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(b);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0,'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8,'WAVE'); w(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,sr,true);
+  v.setUint32(28,sr*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); w(36,'data'); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+  return new Uint8Array(b);
+}
+function toB64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+
+// ---------- testo ----------
+$('kbBtn').onclick = () => { const r = $('textRow'); r.style.display = r.style.display === 'flex' ? 'none' : 'flex'; if (r.style.display === 'flex') $('txt').focus(); };
+$('sendTxt').onclick = () => {
+  const t = $('txt').value.trim(); if (!t) return; $('txt').value = '';
+  const lang = /[\u3400-\u9fff]/.test(t) ? 'zh' : 'en';   // la direzione la decide il codice
+  translate(lang, { type: 'text', text: 'Text: ' + t }, lang === 'en' ? 'me' : 'them');
+};
+
+// ---------- foto ----------
+$('photoBtn').onclick = () => $('photo').click();
+$('photo').onchange = async () => {
+  const file = $('photo').files[0]; $('photo').value = ''; if (!file) return;
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const url = c.toDataURL('image/jpeg', 0.85);
+  const el = bubble('them'); const t0 = performance.now();
+  try {
+    const out = await callModel([{ role: 'user', content: [
+      { type: 'text', text: 'This photo contains Chinese text (menu, sign, label, ticket…). Translate it into English for a traveller. ' +
+        'For a menu: one line per dish as "Chinese — English — main ingredients", and mark spicy dishes with 🌶. For a sign: translation plus what it means in practice. ' +
+        'Plain text, no markdown tables, be concise.' },
+      { type: 'image_url', image_url: { url } }] }]);
+    el.innerHTML = `<img src="${url}"><div class="tr" style="font-size:18px">${esc(out)}</div><div class="meta">${((performance.now() - t0) / 1000).toFixed(1)} s</div>`;
+    scroll();
+  } catch (e) { el.className = 'msg err'; el.textContent = '❌ ' + e.message; }
+};
+</script>
+</body>
+</html>
