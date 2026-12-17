@@ -78,13 +78,8 @@
 <dialog id="settings">
   <h3 style="margin:0">Impostazioni</h3>
   <label>Chiave OpenRouter<input id="key" type="password" autocomplete="off" placeholder="sk-or-..."></label>
-  <label>Modello
-    <input id="model" list="models" value="google/gemini-2.5-flash">
-    <datalist id="models">
-      <option value="google/gemini-2.5-flash">
-      <option value="google/gemini-2.5-flash-lite">
-      <option value="google/gemini-2.5-pro">
-    </datalist>
+  <label>Modello (solo quelli che accettano audio e foto)
+    <select id="model"><option value="google/gemini-4-hydrogen">google/gemini-4-hydrogen</option></select>
   </label>
   <div class="chk"><input id="autoSpeak" type="checkbox"><span>Leggi ad alta voce il cinese automaticamente</span></div>
   <div class="btns">
@@ -98,9 +93,10 @@
 <script>
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
+const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
 const S = {
   get key() { return localStorage.getItem('pg_or_key') || ''; },
-  get model() { return localStorage.getItem('pg_or_model') || 'google/gemini-2.5-flash'; },
+  get model() { const m = localStorage.getItem('pg_or_model'); return (m && m !== 'google/gemini-2.5-flash') ? m : DEFAULT_MODEL; },
   get autoSpeak() { return localStorage.getItem('pg_autospeak') === '1'; },
 };
 let history = [];   // ultimi scambi, come contesto per tradurre meglio
@@ -131,10 +127,22 @@ if (!S.key) addInfo('Benvenuto! Apri ⚙️ e inserisci la chiave OpenRouter.');
 else addInfo('Premi 🎤 English quando parli tu, 🎤 中文 quando parla l\'altra persona. Premi di nuovo per tradurre.');
 
 // ---------- impostazioni ----------
-$('setBtn').onclick = () => { $('key').value = S.key; $('model').value = S.model; $('autoSpeak').checked = S.autoSpeak; $('testOut').textContent = ''; $('settings').showModal(); };
+async function loadModels() {
+  const sel = $('model'), cur = S.model;
+  sel.innerHTML = `<option value="${esc(cur)}">${esc(cur)}</option>`; sel.value = cur;
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/models'); const j = await r.json();
+    const ok = j.data.filter(m => { const i = m.architecture?.input_modalities || []; return i.includes('audio') && i.includes('image') && !m.id.endsWith(':batch'); })
+      .map(m => ({ id: m.id, p: +m.pricing?.prompt * 1e6, c: +m.pricing?.completion * 1e6 }))
+      .sort((a, b) => (b.id.includes('gemini') - a.id.includes('gemini')) || a.p - b.p);
+    sel.innerHTML = ok.map(m => `<option value="${esc(m.id)}">${esc(m.id)} · $${m.p.toFixed(2)}/$${m.c.toFixed(2)} per M</option>`).join('');
+    sel.value = ok.some(m => m.id === cur) ? cur : (ok.find(m => m.id === DEFAULT_MODEL) ? DEFAULT_MODEL : ok[0]?.id);
+  } catch (e) { $('testOut').textContent = 'Lista modelli non caricata: ' + e.message; }
+}
+$('setBtn').onclick = () => { $('key').value = S.key; loadModels(); $('autoSpeak').checked = S.autoSpeak; $('testOut').textContent = ''; $('settings').showModal(); };
 $('saveBtn').onclick = () => {
   localStorage.setItem('pg_or_key', $('key').value.trim());
-  localStorage.setItem('pg_or_model', $('model').value.trim() || 'google/gemini-2.5-flash');
+  localStorage.setItem('pg_or_model', $('model').value || DEFAULT_MODEL);
   localStorage.setItem('pg_autospeak', $('autoSpeak').checked ? '1' : '0');
   $('settings').close(); addInfo('Impostazioni salvate.');
 };
@@ -142,7 +150,7 @@ $('testBtn').onclick = async () => {
   $('testOut').textContent = 'Provo…';
   const t0 = performance.now();
   try {
-    const r = await callModel([{ role: 'user', content: 'Translate into Chinese, output only the translation: Good morning' }], $('key').value.trim(), $('model').value.trim());
+    const r = await callModel([{ role: 'user', content: 'Translate into Chinese, output only the translation: Good morning' }], $('key').value.trim(), $('model').value);
     $('testOut').textContent = '✅ ' + r + '  (' + Math.round(performance.now() - t0) + ' ms)';
   } catch (e) { $('testOut').textContent = '❌ ' + e.message; }
 };
@@ -157,6 +165,7 @@ async function callModel(messages, key = S.key, model = S.model) {
     body: JSON.stringify({ model, messages, temperature: 0.2 }),
   });
   const txt = await r.text();
+  if (r.status === 404) throw new Error('Modello non disponibile (' + model + '): scegline un altro in ⚙️.');
   if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + txt.slice(0, 300));
   const j = JSON.parse(txt);
   return j.choices?.[0]?.message?.content ?? '';
