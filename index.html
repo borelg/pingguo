@@ -203,7 +203,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v1.0.1';
+const VERSION = 'v1.0.2';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -230,21 +230,29 @@ document.addEventListener('pointerdown', keepAwake, { passive: true });   // alc
 keepAwake();
 
 // ================= archivio locale (IndexedDB) =================
-const dbp = new Promise((res, rej) => {
-  const r = indexedDB.open('pingguo', 2);
-  r.onupgradeneeded = () => {
-    const d = r.result;
-    if (!d.objectStoreNames.contains('chats')) d.createObjectStore('chats', { keyPath: 'id' });
-    if (!d.objectStoreNames.contains('msgs')) d.createObjectStore('msgs', { keyPath: 'id', autoIncrement: true }).createIndex('chatId', 'chatId');
-    if (!d.objectStoreNames.contains('phrases')) d.createObjectStore('phrases', { keyPath: 'id', autoIncrement: true });
-  };
-  r.onsuccess = () => { const d = r.result; d.onversionchange = () => d.close(); res(d); };   // lascia aggiornare le versioni future
-  r.onerror = () => rej(r.error);
-  r.onblocked = () => dbWarn('Pingguo è aperto anche in un\'altra scheda o finestra con una versione vecchia: chiudila (anche dalle app recenti) e riapri l\'app.');
+// Apro i database SENZA numero di versione: così un'altra copia aperta dell'app non può più bloccarli.
+function openDB(name, setup) {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(name);
+    r.onupgradeneeded = () => setup(r.result);
+    r.onsuccess = () => { const d = r.result; d.onversionchange = () => d.close(); res(d); };
+    r.onerror = () => rej(r.error);
+    r.onblocked = () => dbWarn('Archivio bloccato da un\'altra copia di Pingguo aperta: chiudila (anche dalle app recenti) e riapri.');
+  });
+}
+const dbp = openDB('pingguo', d => {
+  if (!d.objectStoreNames.contains('chats')) d.createObjectStore('chats', { keyPath: 'id' });
+  if (!d.objectStoreNames.contains('msgs')) d.createObjectStore('msgs', { keyPath: 'id', autoIncrement: true }).createIndex('chatId', 'chatId');
 });
+const phdbp = openDB('pingguo-frasi', d => {
+  if (!d.objectStoreNames.contains('phrases')) d.createObjectStore('phrases', { keyPath: 'id', autoIncrement: true });
+});
+let dbState = 'apertura…';
+dbp.then(() => dbState = 'ok', e => { dbState = 'errore: ' + e.message; dbWarn('Archivio non disponibile: ' + e.message); });
+setTimeout(() => { if (dbState === 'apertura…') dbWarn('L\'archivio non risponde: chiudi tutte le copie di Pingguo (schede di Chrome e app recenti) e riapri.'); }, 4000);
 function dbWarn(t) { const d = document.createElement('div'); d.className = 'msg err'; d.textContent = t; $('chat').prepend(d); }
-function req(stores, mode, fn) {
-  return dbp.then(d => new Promise((res, rej) => {
+function req(stores, mode, fn, db = dbp) {
+  return db.then(d => new Promise((res, rej) => {
     const t = d.transaction(stores, mode); const out = fn(t);
     t.oncomplete = () => res(out && 'result' in out ? out.result : out); t.onerror = () => rej(t.error);
   }));
@@ -255,10 +263,10 @@ const DB = {
   msgs: id => req('msgs', 'readonly', t => t.objectStore('msgs').index('chatId').getAll(id)),
   allMsgs: () => req('msgs', 'readonly', t => t.objectStore('msgs').getAll()),
   addMsg: m => req('msgs', 'readwrite', t => t.objectStore('msgs').add(m)),
-  phrases: () => req('phrases', 'readonly', t => t.objectStore('phrases').getAll()),
-  addPhrase: ph => req('phrases', 'readwrite', t => t.objectStore('phrases').add(ph)),
-  addPhrases: list => req('phrases', 'readwrite', t => { const st = t.objectStore('phrases'); list.forEach(x => st.add(x)); }),
-  delPhrase: id => req('phrases', 'readwrite', t => t.objectStore('phrases').delete(id)),
+  phrases: () => req('phrases', 'readonly', t => t.objectStore('phrases').getAll(), phdbp),
+  addPhrase: ph => req('phrases', 'readwrite', t => t.objectStore('phrases').add(ph), phdbp),
+  addPhrases: list => req('phrases', 'readwrite', t => { const st = t.objectStore('phrases'); list.forEach(x => st.add(x)); }, phdbp),
+  delPhrase: id => req('phrases', 'readwrite', t => t.objectStore('phrases').delete(id), phdbp),
   delChat: id => req(['chats', 'msgs'], 'readwrite', t => {
     t.objectStore('chats').delete(id);
     const c = t.objectStore('msgs').index('chatId').openCursor(IDBKeyRange.only(id));
@@ -296,7 +304,10 @@ async function saveMsg(m) {
 
 // ================= elenco conversazioni =================
 async function showDrawer() {
-  const list = (await DB.chats()).sort((a, b) => b.updated - a.updated);
+  if (!$('drawer').open) $('drawer').showModal();
+  let list;
+  try { list = (await DB.chats()).sort((a, b) => b.updated - a.updated); }
+  catch (e) { $('chatList').innerHTML = `<li><div class="t"><span>Archivio non disponibile: ${esc(e.message)}</span></div></li>`; return; }
   $('chatList').innerHTML = list.length ? '' : '<li><div class="t"><span>Le conversazioni salvate compariranno qui.</span></div></li>';
   for (const c of list) {
     const li = document.createElement('li'); if (chat && c.id === chat.id) li.className = 'cur';
@@ -372,8 +383,9 @@ async function loadModels() {
   } catch (e) { $('testOut').textContent = 'Lista modelli non caricata: ' + e.message; }
 }
 async function showSpent() {
+  $('spent').textContent = 'Archivio: ' + dbState;
   const all = await DB.allMsgs(); const tot = all.reduce((s, m) => s + (m.cost || 0), 0);
-  $('spent').textContent = `Speso finora su questo telefono: ${fmtCost(tot) || '$0'} in ${all.length} traduzioni.`;
+  $('spent').textContent = `Speso finora su questo telefono: ${fmtCost(tot) || '$0'} in ${all.length} traduzioni salvate. Archivio: ${dbState}.`;
 }
 $('setBtn').onclick = () => {
   $('key').value = S.key; $('autoSpeak').checked = S.autoSpeak; $('wake').checked = S.wake; $('testOut').textContent = '';
@@ -451,7 +463,7 @@ async function translate(lang, part) {
     if (lang === 'en') { const lastThem = [...msgs].reverse().find(x => x.side === 'them' && x.kind === 'speech'); m.voice = lastThem?.lang === 'yue' ? 'zh-HK' : 'zh-CN'; }
     renderMsg(m, el); scroll();
     if (lang === 'en' && S.autoSpeak) speak(m.translation, m.voice);
-    saveMsg(m).catch(e => console.warn('salvataggio non riuscito', e));
+    saveMsg(m).catch(e => dbWarn('Conversazione non salvata: ' + e.message));
   } catch (e) { errorMsg(el, e.message); }
 }
 
@@ -590,7 +602,7 @@ async function translatePhoto(input) {
       { type: 'image_url', image_url: { url } }] }], S.key, S.photoModel);
     const m = { time: Date.now(), kind: 'photo', side: 'them', img: thumb, text: r.text, ms: Math.round(performance.now() - t0), cost: r.cost };
     renderMsg(m, el); scroll();
-    saveMsg(m).catch(e => console.warn('salvataggio non riuscito', e));
+    saveMsg(m).catch(e => dbWarn('Conversazione non salvata: ' + e.message));
   } catch (e) { errorMsg(el, e.message); }
 }
 
@@ -623,10 +635,10 @@ const SEED = [
   ['sos', 'Please call the police (110).', '请报警（110）。', 'Qǐng bàojǐng.'],
 ];
 async function seedPhrases() {
-  if (localStorage.getItem('pg_seeded')) return;
+  if (localStorage.getItem('pg_seeded2')) return;
   const now = Date.now();
   await DB.addPhrases(SEED.map(([cat, en, zh, py], i) => ({ cat, en, zh, py, time: now + i })));
-  localStorage.setItem('pg_seeded', '1');
+  localStorage.setItem('pg_seeded2', '1');
 }
 async function renderPhrases() {
   const list = (await DB.phrases()).sort((a, b) => a.time - b.time);
