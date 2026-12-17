@@ -203,7 +203,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v1.0.3';
+const VERSION = 'v1.0.4';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -435,7 +435,8 @@ async function callModel(messages, key = S.key, model = S.model, onText = null) 
       r = await fetch(API, {
         method: 'POST', signal: ac.signal,
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Pingguo' },
-        body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 1500, stream: true, usage: { include: true } }),
+        // niente 'ragionamento' lungo: per tradurre non serve, rallenta e consuma i token della risposta
+        body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 3000, reasoning: { effort: 'minimal', exclude: true }, stream: true, usage: { include: true } }),
       });
     } catch (e) {
       if (why) throw new Error('OpenRouter non risponde (tempo scaduto). Riprova, magari con una frase più breve.');
@@ -450,7 +451,7 @@ async function callModel(messages, key = S.key, model = S.model, onText = null) 
       throw new Error(`OpenRouter ha risposto ${r.status}: ${txt.slice(0, 200)}`);
     }
     const reader = r.body.getReader(), dec = new TextDecoder();
-    let buf = '', text = '', cost = null, tokens = null, err = null;
+    let buf = '', text = '', cost = null, tokens = null, err = null, finish = null;
     try {
       for (;;) {
         const { done, value } = await reader.read(); if (done) break;
@@ -462,6 +463,7 @@ async function callModel(messages, key = S.key, model = S.model, onText = null) 
           const d = line.slice(5).trim(); if (d === '[DONE]') continue;
           let j; try { j = JSON.parse(d); } catch { continue; }
           if (j.error) err = j.error.message || JSON.stringify(j.error);
+          if (j.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
           const delta = j.choices?.[0]?.delta?.content;
           if (delta) { text += delta; if (onText) onText(text); }
           if (j.usage) { cost = j.usage.cost ?? cost; tokens = j.usage.prompt_tokens ?? tokens; }
@@ -472,7 +474,9 @@ async function callModel(messages, key = S.key, model = S.model, onText = null) 
       throw new Error('Connessione interrotta durante la risposta. Riprova.');
     }
     if (!text && err) throw new Error('Il modello ha restituito un errore: ' + err);
-    if (!text) throw new Error('Il modello non ha restituito nessun testo. Riprova o cambia modello in ⚙︎.');
+    const empty = m => Object.assign(new Error(m), { empty: true });
+    if (!text && finish === 'length') throw empty('Il modello ha esaurito i token prima di rispondere. Riprova con una frase più breve, o usa un altro modello in ⚙︎.');
+    if (!text) throw empty(`Il modello non ha restituito nessun testo${finish ? ' (' + finish + ')' : ''}. Riprova, o usa un altro modello in ⚙︎.`);
     return { text, cost, tokens };
   } finally { clearTimeout(idle); clearTimeout(total); }
 }
@@ -507,7 +511,14 @@ async function translate(lang, part) {
   const live = txt => { const t = partialField(txt, 'translation') || partialField(txt, 'heard'); if (t) { el.querySelector('.tr').textContent = t; scroll(); } };
   try {
     const content = [{ type: 'text', text: contextText() + INSTR[lang] }]; if (part) content.push(part);
-    const r = await callModel([{ role: 'system', content: SYSTEM }, { role: 'user', content }], S.key, S.model, live);
+    const ask = model => callModel([{ role: 'system', content: SYSTEM }, { role: 'user', content }], S.key, model, live);
+    let r;
+    try { r = await ask(S.model); }
+    catch (e) {   // risposta vuota dal modello voce: riprovo una volta con il modello delle foto
+      if (!e.empty || S.photoModel === S.model) throw e;
+      el.querySelector('.tr').textContent = 'Riprovo con ' + S.photoModel.split('/').pop();
+      r = await ask(S.photoModel);
+    }
     const j = parseJSON(r.text) || { heard: '', translation: r.text };
     const m = { time: Date.now(), kind: 'speech', side, lang, heard: j.heard || '', translation: j.translation || r.text,
                 pinyin: j.pinyin || '', ms: Math.round(performance.now() - t0), cost: r.cost, tokens: r.tokens };
