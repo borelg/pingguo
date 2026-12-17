@@ -57,14 +57,17 @@
   .empty p{color:var(--mist);font-size:15px;line-height:1.5;margin:14px 0 0}
 
   footer{padding:12px 14px calc(12px + env(safe-area-inset-bottom));background:var(--ink)}
-  .seals{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .seals{display:grid;grid-template-columns:1fr 1fr .62fr;gap:12px}
   .seal{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;position:relative;border:none;border-radius:26px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#fff;transition:transform .12s}
   .seal:active{transform:scale(.97)}
   .seal .big{font-size:34px;font-weight:700;line-height:1}
   .seal .lbl{font-size:13px;opacity:.85}
   #micEn{background:var(--jade);color:#08261E}
   #micZh{background:var(--cinnabar)}
-  #micZh .big{font-family:var(--han);font-size:44px;font-weight:900}
+  #micZh .big,#micYue .big{font-family:var(--han);font-size:44px;font-weight:900}
+  #micYue{background:#9E2F27}
+  #micYue .big{font-size:36px}
+  .msg.them.yue{box-shadow:inset 3px 0 0 #F08A5D}
   .seal::before{content:"";position:absolute;inset:0;border-radius:inherit;border:3px solid var(--gold);opacity:0;transform:scale(calc(1 + var(--lvl,0)*.16));transition:transform .06s linear,opacity .2s;pointer-events:none}
   .seal.rec::before{opacity:.8}
   .seal.rec .lbl{opacity:1;font-weight:600}
@@ -95,6 +98,23 @@
   #chatList .t b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #chatList .t span{font-size:12px;color:var(--mist)}
 
+  /* frasi pronte */
+  #phrases{margin:0;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;padding:calc(10px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));flex-direction:column}
+  #phrases[open]{display:flex}
+  #phrases .top{display:flex;align-items:center;gap:8px}
+  #phrases .top h3{flex:1;margin:0}
+  #phList{flex:1;overflow-y:auto;margin:6px -4px 0;padding:0 4px}
+  #phList h4{margin:16px 0 6px;font-size:14px;font-weight:600;color:var(--mist)}
+  .ph{display:flex;align-items:center;gap:8px;background:var(--ink);border-radius:16px;padding:10px 6px 10px 14px;margin-bottom:6px}
+  .ph .t{flex:1;min-width:0}
+  .ph .zh{font-family:var(--han);font-size:22px;line-height:1.3}
+  .ph .pyn{font-size:13px;color:#C9D2E0}
+  .ph .en{font-size:13px;color:var(--mist)}
+  .phAdd{border-top:1px solid var(--ink3);padding-top:10px;display:grid;grid-template-columns:1fr auto;gap:8px}
+  .phAdd textarea{grid-column:1/-1;background:var(--ink);color:var(--paper);border:1px solid var(--ink3);border-radius:14px;padding:10px 12px;font:16px var(--sans);min-height:46px;resize:none}
+  .phAdd select{background:var(--ink);color:var(--paper);border:1px solid var(--ink3);border-radius:12px;padding:10px;font-size:15px}
+  .phAdd button{background:var(--gold);color:#2A1E00;border:none;border-radius:12px;padding:0 16px;font-size:16px;font-weight:700}
+
   /* schermo intero per mostrare il cinese alla persona di fronte */
   #show{position:fixed;inset:0;background:var(--paper);color:var(--ink);display:none;flex-direction:column;align-items:center;justify-content:center;padding:32px;z-index:10}
   #show.on{display:flex}
@@ -120,10 +140,12 @@
   <div class="seals">
     <button id="micEn" class="seal"><span class="big">EN</span><span class="lbl">Tieni premuto</span></button>
     <button id="micZh" class="seal"><span class="big">中</span><span class="lbl">按住说话</span></button>
+    <button id="micYue" class="seal" aria-label="Cantonese"><span class="big">粤</span><span class="lbl">粤语</span></button>
   </div>
   <div class="tools">
     <button id="photoBtn">📷 Foto</button>
     <button id="kbBtn">⌨︎ Scrivi</button>
+    <button id="phBtn">📒 Frasi</button>
   </div>
   <div id="textRow"><textarea id="txt" rows="1" placeholder="English o 中文"></textarea><button id="sendTxt">Traduci</button></div>
   <input id="photoCam" type="file" accept="image/*" capture="environment" hidden>
@@ -143,6 +165,17 @@
     <button id="camBtn" style="background:var(--jade);color:#08261E">📷 Scatta una foto</button>
     <button id="galBtn" style="background:var(--ink3)">🖼 Scegli dalla galleria</button>
     <button id="sheetClose" style="background:none;color:var(--mist)">Annulla</button>
+  </div>
+</dialog>
+
+<dialog id="phrases">
+  <div class="top"><h3>Frasi pronte</h3><button class="ic" id="phClose" aria-label="Chiudi">✕</button></div>
+  <p class="note" style="margin:2px 0 0">Funzionano anche senza rete. Tocca una frase per mostrarla a schermo intero.</p>
+  <div id="phList"></div>
+  <div class="phAdd">
+    <textarea id="phNew" rows="1" placeholder="Nuova frase (IT/EN) o testo cinese"></textarea>
+    <select id="phCat"></select>
+    <button id="phAddBtn">Traduci e salva</button>
   </div>
 </dialog>
 
@@ -170,7 +203,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v0.9';
+const VERSION = 'v1.0';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -198,11 +231,12 @@ keepAwake();
 
 // ================= archivio locale (IndexedDB) =================
 const dbp = new Promise((res, rej) => {
-  const r = indexedDB.open('pingguo', 1);
+  const r = indexedDB.open('pingguo', 2);
   r.onupgradeneeded = () => {
     const d = r.result;
-    d.createObjectStore('chats', { keyPath: 'id' });
-    d.createObjectStore('msgs', { keyPath: 'id', autoIncrement: true }).createIndex('chatId', 'chatId');
+    if (!d.objectStoreNames.contains('chats')) d.createObjectStore('chats', { keyPath: 'id' });
+    if (!d.objectStoreNames.contains('msgs')) d.createObjectStore('msgs', { keyPath: 'id', autoIncrement: true }).createIndex('chatId', 'chatId');
+    if (!d.objectStoreNames.contains('phrases')) d.createObjectStore('phrases', { keyPath: 'id', autoIncrement: true });
   };
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
 });
@@ -218,6 +252,10 @@ const DB = {
   msgs: id => req('msgs', 'readonly', t => t.objectStore('msgs').index('chatId').getAll(id)),
   allMsgs: () => req('msgs', 'readonly', t => t.objectStore('msgs').getAll()),
   addMsg: m => req('msgs', 'readwrite', t => t.objectStore('msgs').add(m)),
+  phrases: () => req('phrases', 'readonly', t => t.objectStore('phrases').getAll()),
+  addPhrase: ph => req('phrases', 'readwrite', t => t.objectStore('phrases').add(ph)),
+  addPhrases: list => req('phrases', 'readwrite', t => { const st = t.objectStore('phrases'); list.forEach(x => st.add(x)); }),
+  delPhrase: id => req('phrases', 'readwrite', t => t.objectStore('phrases').delete(id)),
   delChat: id => req(['chats', 'msgs'], 'readwrite', t => {
     t.objectStore('chats').delete(id);
     const c = t.objectStore('msgs').index('chatId').openCursor(IDBKeyRange.only(id));
@@ -280,11 +318,11 @@ function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;'
 function clearEmpty() { const e = $('chat').querySelector('.empty'); if (e) e.remove(); }
 function pending(side) { clearEmpty(); const d = document.createElement('div'); d.className = 'msg pending ' + side; d.innerHTML = '<div class="tr">Traduco</div>'; $('chat').append(d); scroll(); return d; }
 function errorMsg(el, text) { el.className = 'msg err'; el.textContent = text; }
-function speak(text) { if (!text) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-CN'; u.rate = 0.9; speechSynthesis.cancel(); speechSynthesis.speak(u); }
+function speak(text, lang = 'zh-CN') { if (!text) return; const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.rate = 0.9; speechSynthesis.cancel(); speechSynthesis.speak(u); }
 const fmtCost = c => c == null ? '' : '$' + (c < 0.01 ? c.toFixed(4) : c.toFixed(3));
 function renderMsg(m, el) {
   el = el || document.createElement('div');
-  el.className = 'msg ' + m.side + (m.kind === 'photo' ? ' photo' : '');
+  el.className = 'msg ' + m.side + (m.kind === 'photo' ? ' photo' : '') + (m.lang === 'yue' ? ' yue' : '');
   const meta = `<span class="meta"><span>${fmtTime(m.time || Date.now())}</span>${m.ms ? `<span>${(m.ms / 1000).toFixed(1)} s</span>` : ''}${m.cost != null ? `<span>${fmtCost(m.cost)}</span>` : ''}</span>`;
   if (m.kind === 'photo') {
     el.innerHTML = `<img src="${m.img}" alt=""><div class="tr">${esc(m.text)}</div><div class="foot">${meta}</div>`;
@@ -296,14 +334,14 @@ function renderMsg(m, el) {
       `<div class="tr han">${esc(m.translation)}</div>` +
       (m.pinyin ? `<div class="py">${esc(m.pinyin)}</div>` : '') +
       `<div class="foot"><button class="act say" aria-label="Leggi">🔊</button><button class="act big">⤢ Mostra</button>${meta}</div>`;
-    el.querySelector('.say').onclick = () => speak(m.translation);
+    el.querySelector('.say').onclick = () => speak(m.translation, m.voice || 'zh-CN');
     el.querySelector('.big').onclick = () => showBig(m);
   } else {      // l'altra persona: cinese, pinyin, inglese grande
     el.innerHTML = (m.heard ? `<div class="src han">${esc(m.heard)}</div>` : '') +
       (m.pinyin ? `<div class="py under">${esc(m.pinyin)}</div>` : '') +
       `<div class="tr">${esc(m.translation)}</div>` +
       `<div class="foot">${m.heard ? '<button class="act say" aria-label="Riascolta in cinese">🔊</button>' : ''}${meta}</div>`;
-    const b = el.querySelector('.say'); if (b) b.onclick = () => speak(m.heard);
+    const b = el.querySelector('.say'); if (b) b.onclick = () => speak(m.heard, m.lang === 'yue' ? 'zh-HK' : 'zh-CN');
   }
   return el;
 }
@@ -311,7 +349,7 @@ let shown = null;
 function showBig(m) { shown = m; $('showZh').textContent = m.translation; $('showPy').textContent = m.pinyin || ''; $('show').classList.add('on'); }
 $('closeShow').onclick = () => $('show').classList.remove('on', 'flip');
 $('flipBtn').onclick = () => $('show').classList.toggle('flip');
-$('sayBig').onclick = () => shown && speak(shown.translation);
+$('sayBig').onclick = () => shown && speak(shown.translation, shown.voice || 'zh-CN');
 
 // ================= impostazioni =================
 async function loadModels() {
@@ -386,13 +424,16 @@ function contextText() {
   const h = msgs.filter(m => m.kind === 'speech').slice(-6);
   if (!h.length) return '';
   return 'Previous turns of this conversation (context only, do NOT translate them again):\n' +
-    h.map(m => `- ${m.lang === 'en' ? 'Traveller (English)' : 'Local (Chinese)'}: ${m.heard} => ${m.translation}`).join('\n') + '\n\n';
+    h.map(m => `- ${WHO[m.lang] || 'Local (Chinese)'}: ${m.heard} => ${m.translation}`).join('\n') + '\n\n';
 }
+const WHO = { en: 'Traveller (English)', zh: 'Local (Mandarin)', yue: 'Local (Cantonese)' };
 const INSTR = {
   en: 'The audio/text is spoken by the traveller in English (Italian accent possible). Translate it into natural spoken Mandarin Chinese, simplified characters. ' +
       'JSON format: {"heard": "<what was said, in English>", "translation": "<Chinese>", "pinyin": "<pinyin with tone marks>"}',
   zh: 'The audio/text is spoken by a local person in Mandarin Chinese (southern / Cantonese accent possible). Translate it into natural English. ' +
       'JSON format: {"heard": "<what was said, in simplified Chinese>", "pinyin": "<pinyin of what was said, with tone marks>", "translation": "<English>"}',
+  yue: 'The audio/text is spoken by a local person in Cantonese (Guangzhou). Translate it into natural English. ' +
+      'JSON format: {"heard": "<what was said, written in Chinese characters as spoken Cantonese>", "pinyin": "<Jyutping romanization of what was said>", "translation": "<English>"}',
 };
 async function translate(lang, part) {
   const side = lang === 'en' ? 'me' : 'them';
@@ -403,8 +444,9 @@ async function translate(lang, part) {
     const j = parseJSON(r.text) || { heard: '', translation: r.text };
     const m = { kind: 'speech', side, lang, heard: j.heard || '', translation: j.translation || r.text,
                 pinyin: j.pinyin || '', ms: Math.round(performance.now() - t0), cost: r.cost, tokens: r.tokens };
+    if (lang === 'en') { const lastThem = [...msgs].reverse().find(x => x.side === 'them' && x.kind === 'speech'); m.voice = lastThem?.lang === 'yue' ? 'zh-HK' : 'zh-CN'; }
     await saveMsg(m); renderMsg(m, el); scroll();
-    if (lang === 'en' && S.autoSpeak) speak(m.translation);
+    if (lang === 'en' && S.autoSpeak) speak(m.translation, m.voice);
   } catch (e) { errorMsg(el, e.message); }
 }
 
@@ -432,21 +474,24 @@ function startMeter(btn) {   // l'anello dorato del pulsante segue la voce
 }
 // tieni premuto per parlare, rilascia per tradurre (con un limite di sicurezza)
 const MAX_REC_MS = 60000;
-const LABELS = { en: ['Tieni premuto', 'Rilascia per tradurre'], zh: ['按住说话', '松开翻译'] };
+const LABELS = { en: ['Tieni premuto', 'Rilascia per tradurre'], zh: ['按住说话', '松开翻译'], yue: ['粤语', '松开翻译'] };
+const BTN = { en: 'micEn', zh: 'micZh', yue: 'micYue' };
 let wantRec = false, recTimer = null;
 function haptic() {
   if (navigator.vibrate) { navigator.vibrate(30); return; }
   try { $('hapticLbl').click(); } catch {}   // iPhone: il "switch" nascosto produce un breve tocco aptico
 }
 function resetBtn(lang) {
-  const btn = $(lang === 'en' ? 'micEn' : 'micZh'), other = $(lang === 'en' ? 'micZh' : 'micEn');
-  btn.classList.remove('rec'); btn.querySelector('.lbl').textContent = LABELS[lang][0]; other.disabled = false;
+  const btn = $(BTN[lang]);
+  btn.classList.remove('rec'); btn.querySelector('.lbl').textContent = LABELS[lang][0];
+  document.querySelectorAll('.seal').forEach(b => b.disabled = false);
 }
 async function startRec(lang) {
   if (wantRec || (mr && mr.state === 'recording')) return;
   wantRec = true; recLang = lang; haptic();
-  const btn = $(lang === 'en' ? 'micEn' : 'micZh'), other = $(lang === 'en' ? 'micZh' : 'micEn');
-  btn.classList.add('rec'); btn.querySelector('.lbl').textContent = LABELS[lang][1]; other.disabled = true;
+  const btn = $(BTN[lang]);
+  btn.classList.add('rec'); btn.querySelector('.lbl').textContent = LABELS[lang][1];
+  document.querySelectorAll('.seal').forEach(b => { if (b !== btn) b.disabled = true; });
   try { await getStream(); }
   catch { wantRec = false; resetBtn(lang); errorMsg(pending('them'), 'Microfono non disponibile: consenti l\'accesso al microfono e riprova.'); return; }
   if (!wantRec) { resetBtn(lang); return; }          // rilasciato prima che il microfono fosse pronto
@@ -477,6 +522,7 @@ function bindPushToTalk(btn, lang) {
 }
 bindPushToTalk($('micEn'), 'en');
 bindPushToTalk($('micZh'), 'zh');
+bindPushToTalk($('micYue'), 'yue');
 
 async function toWav16k(blob) {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -541,6 +587,79 @@ async function translatePhoto(input) {
     await saveMsg(m); renderMsg(m, el); scroll();
   } catch (e) { errorMsg(el, e.message); }
 }
+
+// ================= frasi pronte (offline) =================
+const CATS = { base: '💬 Base', food: '🍜 Cibo', baby: '👶 Bambino', move: '🚕 Spostamenti', sos: '🆘 Emergenze', mine: '📌 Le mie frasi' };
+const SEED = [
+  ['base', "I don't speak Chinese. Can we use this translator?", '我不会说中文，可以用这个翻译吗？', 'Wǒ bú huì shuō Zhōngwén, kěyǐ yòng zhège fānyì ma?'],
+  ['base', 'Please write it down.', '请写下来。', 'Qǐng xiě xiàlái.'],
+  ['base', 'How much is it?', '多少钱？', 'Duōshǎo qián?'],
+  ['base', 'Can I pay with Alipay?', '可以用支付宝付款吗？', 'Kěyǐ yòng Zhīfùbǎo fùkuǎn ma?'],
+  ['base', 'Thank you very much!', '非常感谢！', 'Fēicháng gǎnxiè!'],
+  ['food', "I don't eat gluten: no wheat, no flour, no soy sauce, please.", '我不吃麸质：请不要放小麦、面粉和酱油。', 'Wǒ bù chī fūzhì: qǐng bú yào fàng xiǎomài, miànfěn hé jiàngyóu.'],
+  ['food', 'Does this contain wheat or soy sauce?', '这个有小麦或者酱油吗？', 'Zhège yǒu xiǎomài huòzhě jiàngyóu ma?'],
+  ['food', 'Not spicy, please.', '请不要辣。', 'Qǐng bú yào là.'],
+  ['food', 'Do you have a menu with pictures?', '有带图片的菜单吗？', 'Yǒu dài túpiàn de càidān ma?'],
+  ['food', 'The bill, please.', '请买单。', 'Qǐng mǎidān.'],
+  ['baby', "Could I have some hot water? It's for the baby's milk.", '可以给我一些热水吗？要给宝宝冲奶。', 'Kěyǐ gěi wǒ yìxiē rèshuǐ ma? Yào gěi bǎobao chōng nǎi.'],
+  ['baby', 'Do you have a high chair for the baby?', '有儿童餐椅吗？', 'Yǒu értóng cānyǐ ma?'],
+  ['baby', 'Is there a baby care room?', '有母婴室吗？', 'Yǒu mǔyīngshì ma?'],
+  ['baby', 'Where is the elevator?', '电梯在哪里？', 'Diàntī zài nǎlǐ?'],
+  ['move', 'Please take me to this address.', '请带我去这个地址。', 'Qǐng dài wǒ qù zhège dìzhǐ.'],
+  ['move', 'Please call a taxi for us.', '请帮我们叫一辆出租车。', 'Qǐng bāng wǒmen jiào yí liàng chūzūchē.'],
+  ['move', 'Where is the metro station?', '地铁站在哪里？', 'Dìtiě zhàn zài nǎlǐ?'],
+  ['move', 'Where is the toilet?', '洗手间在哪里？', 'Xǐshǒujiān zài nǎlǐ?'],
+  ['sos', "Please help me, it's an emergency!", '请帮帮我，这是紧急情况！', 'Qǐng bāngbang wǒ, zhè shì jǐnjí qíngkuàng!'],
+  ['sos', 'My child has a fever.', '我的孩子发烧了。', 'Wǒ de háizi fāshāo le.'],
+  ['sos', 'We need to go to a children\'s hospital.', '我们需要去儿童医院。', 'Wǒmen xūyào qù értóng yīyuàn.'],
+  ['sos', 'Where is the nearest pharmacy?', '最近的药店在哪里？', 'Zuìjìn de yàodiàn zài nǎlǐ?'],
+  ['sos', 'Please call an ambulance (120).', '请叫救护车（120）。', 'Qǐng jiào jiùhùchē.'],
+  ['sos', 'Please call the police (110).', '请报警（110）。', 'Qǐng bàojǐng.'],
+];
+async function seedPhrases() {
+  if (localStorage.getItem('pg_seeded')) return;
+  const now = Date.now();
+  await DB.addPhrases(SEED.map(([cat, en, zh, py], i) => ({ cat, en, zh, py, time: now + i })));
+  localStorage.setItem('pg_seeded', '1');
+}
+async function renderPhrases() {
+  const list = (await DB.phrases()).sort((a, b) => a.time - b.time);
+  const box = $('phList'); box.innerHTML = '';
+  for (const [cat, label] of Object.entries(CATS)) {
+    const items = list.filter(p => p.cat === cat); if (!items.length) continue;
+    box.insertAdjacentHTML('beforeend', `<h4>${label}</h4>`);
+    for (const p of items) {
+      const d = document.createElement('div'); d.className = 'ph';
+      d.innerHTML = `<div class="t"><div class="zh">${esc(p.zh)}</div>${p.py ? `<div class="pyn">${esc(p.py)}</div>` : ''}${p.en ? `<div class="en">${esc(p.en)}</div>` : ''}</div><button class="ic" aria-label="Elimina">🗑</button>`;
+      d.querySelector('.t').onclick = () => showBig({ translation: p.zh, pinyin: p.py });
+      d.querySelector('button').onclick = async () => { if (confirm('Eliminare questa frase?')) { await DB.delPhrase(p.id); renderPhrases(); } };
+      box.append(d);
+    }
+  }
+}
+$('phCat').innerHTML = Object.entries(CATS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+$('phCat').value = 'mine';
+$('phBtn').onclick = async () => { await seedPhrases(); await renderPhrases(); $('phrases').showModal(); };
+$('phClose').onclick = () => $('phrases').close();
+$('phAddBtn').onclick = async () => {
+  const t = $('phNew').value.trim(); if (!t) return;
+  const btn = $('phAddBtn'); btn.disabled = true; btn.textContent = 'Traduco…';
+  const isZh = /[\u3400-\u9fff]/.test(t);
+  let ph = { cat: $('phCat').value, en: isZh ? '' : t, zh: isZh ? t : '', py: '', time: Date.now() };
+  try {
+    const r = await callModel([{ role: 'user', content: (isZh
+      ? 'Give the pinyin (tone marks) and an English translation of this Chinese text. '
+      : 'Translate this phrase for a traveller in China into natural, polite Mandarin Chinese (simplified characters). ') +
+      'Reply only with JSON: {"zh": "<Chinese>", "pinyin": "<pinyin with tone marks>", "en": "<English>"}\n\nText: ' + t }]);
+    const j = parseJSON(r.text) || {};
+    ph = { ...ph, zh: isZh ? t : (j.zh || ''), py: j.pinyin || '', en: isZh ? (j.en || '') : t };
+    if (!ph.zh) throw new Error('Traduzione non riuscita, riprova.');
+  } catch (e) {
+    if (!isZh) { alert(e.message + '\nSenza rete puoi salvare solo testo già in cinese.'); btn.disabled = false; btn.textContent = 'Traduci e salva'; return; }
+  }
+  await DB.addPhrase(ph); $('phNew').value = ''; btn.disabled = false; btn.textContent = 'Traduci e salva';
+  await renderPhrases(); $('phList').scrollTop = $('phList').scrollHeight;
+};
 
 // ================= avvio =================
 (async () => {
