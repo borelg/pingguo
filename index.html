@@ -203,7 +203,7 @@
 </dialog>
 
 <script>
-const VERSION = 'v1.0.2';
+const VERSION = 'v1.0.3';
 const $ = id => document.getElementById(id);
 const API = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -332,7 +332,14 @@ function scroll() { const c = $('chat'); requestAnimationFrame(() => { c.scrollT
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function clearEmpty() { const e = $('chat').querySelector('.empty'); if (e) e.remove(); }
 function pending(side) { clearEmpty(); const d = document.createElement('div'); d.className = 'msg pending ' + side; d.innerHTML = '<div class="tr">Traduco</div>'; $('chat').append(d); scroll(); return d; }
-function errorMsg(el, text) { el.className = 'msg err'; el.textContent = text; }
+function errorMsg(el, text, retry) {
+  el.className = 'msg err'; el.textContent = text;
+  if (retry) {
+    const b = document.createElement('button'); b.className = 'act'; b.textContent = '↻ Riprova';
+    b.style.cssText = 'display:block;margin-top:8px;background:var(--ink3);border:none;border-radius:999px;height:34px;padding:0 14px;color:var(--paper)';
+    b.onclick = () => { el.remove(); retry(); }; el.append(b);
+  }
+}
 function speak(text, lang = 'zh-CN') { if (!text) return; const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.rate = 0.9; speechSynthesis.cancel(); speechSynthesis.speak(u); }
 const fmtCost = c => c == null ? '' : '$' + (c < 0.01 ? c.toFixed(4) : c.toFixed(3));
 function renderMsg(m, el) {
@@ -414,23 +421,66 @@ $('testBtn').onclick = async () => {
 };
 
 // ================= modello =================
-async function callModel(messages, key = S.key, model = S.model) {
+// Chiamata in streaming: la connessione resta viva anche con audio lunghi e posso mostrare
+// il testo mentre arriva. Interrompo se il primo testo non arriva in 45 s, se poi si ferma per 25 s, o dopo 90 s in tutto.
+async function callModel(messages, key = S.key, model = S.model, onText = null) {
   if (!key) throw new Error('Manca la chiave OpenRouter: inseriscila in ⚙︎.');
-  let r;
+  const ac = new AbortController(); let why = '';
+  let idle = setTimeout(() => { why = 'idle'; ac.abort(); }, 45000);   // invio audio + attesa primo testo
+  const total = setTimeout(() => { why = 'total'; ac.abort(); }, 90000);
+  const bump = () => { clearTimeout(idle); idle = setTimeout(() => { why = 'idle'; ac.abort(); }, 25000); };
   try {
-    r = await fetch(API, {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Pingguo' },
-      body: JSON.stringify({ model, messages, temperature: 0.2, usage: { include: true } }),
-    });
-  } catch { throw new Error('Nessuna connessione a OpenRouter. Controlla la rete e riprova.'); }
-  const txt = await r.text();
-  if (r.status === 404) throw new Error(`Il modello ${model} non è più disponibile: scegline un altro in ⚙︎.`);
-  if (r.status === 401) throw new Error('Chiave OpenRouter non valida: controllala in ⚙︎.');
-  if (r.status === 402) throw new Error('Credito OpenRouter esaurito: ricarica il conto o alza il limite della chiave.');
-  if (!r.ok) throw new Error(`OpenRouter ha risposto ${r.status}: ${txt.slice(0, 200)}`);
-  const j = JSON.parse(txt);
-  return { text: j.choices?.[0]?.message?.content ?? '', cost: j.usage?.cost ?? null, tokens: j.usage?.prompt_tokens };
+    let r;
+    try {
+      r = await fetch(API, {
+        method: 'POST', signal: ac.signal,
+        headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Pingguo' },
+        body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 1500, stream: true, usage: { include: true } }),
+      });
+    } catch (e) {
+      if (why) throw new Error('OpenRouter non risponde (tempo scaduto). Riprova, magari con una frase più breve.');
+      throw new Error('Nessuna connessione a OpenRouter. Controlla la rete e riprova.');
+    }
+    if (!r.ok) {
+      const txt = await r.text();
+      if (r.status === 404) throw new Error(`Il modello ${model} non è più disponibile: scegline un altro in ⚙︎.`);
+      if (r.status === 401) throw new Error('Chiave OpenRouter non valida: controllala in ⚙︎.');
+      if (r.status === 402) throw new Error('Credito OpenRouter esaurito: ricarica il conto o alza il limite della chiave.');
+      if (r.status === 413) throw new Error('Audio troppo lungo per il modello: registra frasi più brevi.');
+      throw new Error(`OpenRouter ha risposto ${r.status}: ${txt.slice(0, 200)}`);
+    }
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = '', text = '', cost = null, tokens = null, err = null;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        bump(); buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!line.startsWith('data:')) continue;
+          const d = line.slice(5).trim(); if (d === '[DONE]') continue;
+          let j; try { j = JSON.parse(d); } catch { continue; }
+          if (j.error) err = j.error.message || JSON.stringify(j.error);
+          const delta = j.choices?.[0]?.delta?.content;
+          if (delta) { text += delta; if (onText) onText(text); }
+          if (j.usage) { cost = j.usage.cost ?? cost; tokens = j.usage.prompt_tokens ?? tokens; }
+        }
+      }
+    } catch (e) {
+      if (why) throw new Error(why === 'idle' ? 'OpenRouter si è bloccato a metà risposta. Riprova.' : 'La traduzione sta impiegando troppo. Riprova con una frase più breve.');
+      throw new Error('Connessione interrotta durante la risposta. Riprova.');
+    }
+    if (!text && err) throw new Error('Il modello ha restituito un errore: ' + err);
+    if (!text) throw new Error('Il modello non ha restituito nessun testo. Riprova o cambia modello in ⚙︎.');
+    return { text, cost, tokens };
+  } finally { clearTimeout(idle); clearTimeout(total); }
+}
+// mostra la traduzione mentre arriva, anche se il JSON non è ancora completo
+function partialField(txt, key) {
+  const m = txt.match(new RegExp('"' + key + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)'));
+  if (!m) return '';
+  try { return JSON.parse('"' + m[1] + '"'); } catch { return m[1]; }
 }
 function parseJSON(s) { const m = s.match(/\{[\s\S]*\}/); try { return JSON.parse(m ? m[0] : s); } catch { return null; } }
 const SYSTEM = 'You are a professional live interpreter between English and Mandarin Chinese, helping a traveller talk with local people in Guangzhou. ' +
@@ -454,9 +504,10 @@ const INSTR = {
 async function translate(lang, part) {
   const side = lang === 'en' ? 'me' : 'them';
   const el = pending(side); const t0 = performance.now();
+  const live = txt => { const t = partialField(txt, 'translation') || partialField(txt, 'heard'); if (t) { el.querySelector('.tr').textContent = t; scroll(); } };
   try {
     const content = [{ type: 'text', text: contextText() + INSTR[lang] }]; if (part) content.push(part);
-    const r = await callModel([{ role: 'system', content: SYSTEM }, { role: 'user', content }]);
+    const r = await callModel([{ role: 'system', content: SYSTEM }, { role: 'user', content }], S.key, S.model, live);
     const j = parseJSON(r.text) || { heard: '', translation: r.text };
     const m = { time: Date.now(), kind: 'speech', side, lang, heard: j.heard || '', translation: j.translation || r.text,
                 pinyin: j.pinyin || '', ms: Math.round(performance.now() - t0), cost: r.cost, tokens: r.tokens };
@@ -464,7 +515,7 @@ async function translate(lang, part) {
     renderMsg(m, el); scroll();
     if (lang === 'en' && S.autoSpeak) speak(m.translation, m.voice);
     saveMsg(m).catch(e => dbWarn('Conversazione non salvata: ' + e.message));
-  } catch (e) { errorMsg(el, e.message); }
+  } catch (e) { errorMsg(el, e.message, () => translate(lang, part)); }
 }
 
 // ================= microfono =================
@@ -593,6 +644,9 @@ async function translatePhoto(input) {
   const file = input.files[0]; input.value = ''; if (!file) return;
   const img = await createImageBitmap(file);
   const url = resized(img, 1600, 0.85), thumb = resized(img, 640, 0.7);
+  photoRequest(url, thumb);
+}
+async function photoRequest(url, thumb) {
   const el = pending('them'); const t0 = performance.now();
   try {
     const r = await callModel([{ role: 'user', content: [
@@ -603,7 +657,7 @@ async function translatePhoto(input) {
     const m = { time: Date.now(), kind: 'photo', side: 'them', img: thumb, text: r.text, ms: Math.round(performance.now() - t0), cost: r.cost };
     renderMsg(m, el); scroll();
     saveMsg(m).catch(e => dbWarn('Conversazione non salvata: ' + e.message));
-  } catch (e) { errorMsg(el, e.message); }
+  } catch (e) { errorMsg(el, e.message, () => photoRequest(url, thumb)); }
 }
 
 // ================= frasi pronte (offline) =================
